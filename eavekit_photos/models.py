@@ -122,3 +122,12 @@ class GalleryPhoto(Base):
     face_count: Mapped[int] = mapped_column(Integer, default=0)
     faces_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scene_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GalleryOptOut(Base):
+    """选择了不参与人脸识别的账号。只有照片用网盘的站点用它，自己写 Library 的记在自己那里。"""
+
+    __tablename__ = "gallery_opt_outs"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

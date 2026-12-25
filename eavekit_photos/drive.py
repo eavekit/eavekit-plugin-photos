@@ -7,13 +7,28 @@ from typing import Any
 from sqlalchemy import or_, select
 
 from .library import Library
-from .models import GalleryPhoto
+from .models import GalleryOptOut, GalleryPhoto
 
 
 class FromDrive(Library):
     """谁看得到跟网盘一样。kit 由插件在接上框架时填。"""
 
     kit: Any = None
+
+    @property
+    def accounts(self) -> bool:  # type: ignore[override]
+        """站点查得到人，人物就能对应到账号，本人能看自己的、能选择不参与。"""
+        return self.kit is not None and "people" in self.kit.host.capabilities
+
+    def opted_out(self, db, user_id: int) -> bool:
+        return db.get(GalleryOptOut, user_id) is not None
+
+    def set_opted_out(self, db, user_id: int, on: bool) -> None:
+        row = db.get(GalleryOptOut, user_id)
+        if on and row is None:
+            db.add(GalleryOptOut(user_id=user_id))
+        elif not on and row is not None:
+            db.delete(row)
 
     @property
     def files(self) -> Any:

@@ -99,7 +99,12 @@ def add(api: APIRouter, plugin: Any) -> None:
             name = (data["name"] or "").strip()
             same = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name, GalleryPerson.id != person_id)) \
                 if name else None
-            if same is not None:
+            if same is not None and db.scalar(select(GalleryFace.id).where(GalleryFace.person_id == same.id).limit(1)) is None:
+                # 那个人一张照片都不剩了，只占着名字：备注和账号接过来
+                p.note, p.user_id = p.note or same.note, p.user_id or same.user_id
+                db.delete(same)
+                db.flush()
+            elif same is not None:
                 raise HTTPException(409, f"已经有叫「{name}」的人物，是同一个人就用「合并到…」")
             p.name = name
         if "note" in data:

@@ -298,3 +298,49 @@ def test_only_the_unseen_one_had_a_place(mixed):
     mine = boss.post("/gallery/places", json={"name": "湖心岛"}).json()["id"]  # 人给事件指定的照给
     assert boss.patch(f"/gallery/events/{event}", json={"place_id": mine}).status_code == 200
     assert who.get(f"/gallery/events/{event}").json()["place"] == "湖心岛"
+
+
+def test_anyone_may_stay_out(tmp_path):
+    """照片用网盘，本人也能选择不参与。"""
+    old = dict(vars(rt))
+    try:
+        with testing.lab(tmp_path, DrivePlugin(), PhotosPlugin(), capabilities={"storage", "step_up", "people"}) as lab:
+            rt.queue.stop()
+            boss, me = lab.client(BOSS), lab.client("", 1)
+            a = up(boss, "一.png")
+            photos = lab.kit.plugins[1]
+
+            def recognize():
+                with lab.site.session() as db:
+                    photos.save(db, "faces", db.get(FileItem, a), {"faces": [face(1)]})
+                    db.commit()
+                return boss.get("/gallery/people").json()["items"][0]["id"]
+
+            with lab.site.session() as db:
+                photos.tick(db)
+            pid = recognize()
+            assert boss.patch(f"/gallery/people/{pid}", json={"name": "张三", "user_id": 1}).status_code == 200
+            assert me.get("/gallery/me").json()["people"][0]["name"] == "张三" and lab.client().get("/gallery/me").status_code == 401
+            assert me.post("/gallery/me/opt-out", json={"on": True}).json() == {"opt_out": True, "removed": 1}
+            assert boss.get("/gallery/people").json()["items"] == [] and not list(tmp_path.rglob("photos/**/*.jpg"))
+            assert boss.patch(f"/gallery/people/{recognize()}", json={"user_id": 1}).status_code == 409
+            assert me.post("/gallery/me/opt-out", json={"on": False}).json()["opt_out"] is False
+            assert boss.patch(f"/gallery/people/{recognize()}", json={"user_id": 1}).status_code == 200
+    finally:
+        vars(rt).clear()
+        vars(rt).update(old)
+
+
+def test_without_people_there_are_no_accounts(lab):
+    assert lab.client(BOSS).get("/gallery/me").status_code == 404
+
+
+def test_a_name_is_free_again_when_nothing_is_left(mixed):
+    boss, a = mixed.client(BOSS), mixed.ids[0]
+    people = {p["name"]: p["id"] for p in boss.get("/gallery/people").json()["items"]}
+    assert boss.patch(f"/gallery/people/{people['张三']}", json={"note": "同事"}).status_code == 200
+    assert boss.patch(f"/gallery/people/{people['李四']}", json={"name": "张三"}).status_code == 409
+    assert mixed.client(PLAIN, 2).delete("/files", params={"ids": a}).status_code == 204  # 是 2 号传的
+    assert boss.delete("/files/purge", params={"ids": a}).status_code == 204
+    got = boss.patch(f"/gallery/people/{people['李四']}", json={"name": "张三"})
+    assert got.status_code == 200 and got.json()["note"] == "同事"

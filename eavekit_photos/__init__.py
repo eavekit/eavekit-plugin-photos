@@ -38,10 +38,10 @@ class PhotosPlugin(Plugin):
     title = "照片识别"
     tags = ("文件", "工具")
     protocol = "0.1"
-    version = "0.1.2"
+    version = "0.2.0"
     project = "eavekit/eavekit-plugin-photos"
     depends = ("eavekit/eavekit-plugin-drive >=0.1.2",)  # 站点自己给照片的不用，见 __init__
-    uses = ("vault",)
+    uses = ("vault", "people")
     metadata = Base.metadata
     permissions = (
         Permission("gallery:view", "看图集", "图集"),
