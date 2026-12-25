@@ -182,16 +182,20 @@ class Album:
             row.place_id = None
             db.flush()
             self.recount_place(db, place)
-            ev = db.get(GalleryEvent, row.event_id) if row.event_id else None
-            left = select(GalleryPhoto.file_id).where(GalleryPhoto.event_id == row.event_id, GalleryPhoto.place_id == place).limit(1)
-            if ev is not None and ev.place_id == place and db.scalar(left) is None:  # 这次活动的地点是靠这张照片来的
-                ev.place_id = None
+            self.left_place(db, row.event_id, place)
         db.flush()
         for pid in touched:
             faces.refresh_person(db, pid)
         if row.event_id:
             self.refresh_event(db, row.event_id)  # 标题里可能还有旧的地点和场景
         self.refresh_labels(db, [item.id])
+
+    def left_place(self, db: Session, event_id: int | None, place_id: int | None) -> None:
+        """有照片离开了这次事件或这个地点，先 flush 再调：事件的地点是靠它来的，就不能还留着。"""
+        ev = db.get(GalleryEvent, event_id) if event_id and place_id else None
+        still = select(GalleryPhoto.file_id).where(GalleryPhoto.event_id == event_id, GalleryPhoto.place_id == place_id).limit(1)
+        if ev is not None and ev.place_id == place_id and db.scalar(still) is None:
+            ev.place_id = None
 
     def forget(self, db: Session, file_id: int) -> None:
         """彻底删除照片之前：去掉它的脸和归属，人物、事件、地点重算。"""
@@ -202,6 +206,7 @@ class Album:
             ev, place = row.event_id, row.place_id
             db.delete(row)
         db.flush()
+        self.left_place(db, ev, place)
         for pid in touched:
             faces.refresh_person(db, pid)
         if ev:
@@ -282,6 +287,8 @@ class Album:
         old = row.place_id
         row.place_id = best.id
         db.flush()
+        if old != best.id:
+            self.left_place(db, row.event_id, old)
         for pid in {old, best.id} - {None}:
             self.recount_place(db, pid)
 
@@ -364,12 +371,15 @@ class Album:
 
     def move_photos(self, db: Session, file_ids: list[int], event_id: int | None) -> None:
         """人工把照片放进某个事件。event_id 为空 = 移出事件，以后也不自动归。"""
-        old = set()
+        old, left = set(), set()
         for fid in file_ids:
             row = self.row(db, fid)
             old.add(row.event_id)
+            left.add((row.event_id, row.place_id))
             row.event_id, row.event_manual = event_id, True
         db.flush()
+        for eid, place in left:
+            self.left_place(db, eid, place)
         for eid in (old | {event_id}) - {None}:
             self.refresh_event(db, eid)
         self.refresh_labels(db, file_ids)

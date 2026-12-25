@@ -78,12 +78,15 @@ def add(api: APIRouter, plugin: Any) -> None:
         views.check_files(db, user, body.file_ids)
         if body.place_id is not None:
             views.open(db, user, GalleryPlace, body.place_id, "地点")
-        touched = {body.place_id}
+        touched, left = {body.place_id}, set()
         for fid in body.file_ids:
             row = album.row(db, fid)
             touched.add(row.place_id)
+            left.add((row.event_id, row.place_id))
             row.place_id, row.place_manual = body.place_id, True
         db.flush()
+        for event_id, place in left:
+            album.left_place(db, event_id, place)
         for pid in touched - {None}:
             album.recount_place(db, pid)
         album.refresh_labels(db, body.file_ids)

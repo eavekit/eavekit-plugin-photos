@@ -101,13 +101,15 @@ class Views:
         return [self.person(p, (user_names or {}).get(p.user_id), faces=shown, count=counts.get(p.id, (0, 0))) for p in people]
 
     def events(self, db: Session, user: Any, events: list[GalleryEvent]) -> list[dict[str, Any]]:
-        """有照片看不到的，时间、地点、封面、张数和自动标题都只按看得到的算。人写的标题和说明照给。"""
+        """时间、地点、封面、张数和自动标题，一律现按看得到的照片算，不用存着的：那里面可能有受限的、回收站里的照片带来的。
+
+        人写的标题和说明照给。事件上存着的地点，照片里都没有的就是人指定的，也照给。"""
         m, ids = self.lib.model, [e.id for e in events] or [-1]
         rows: dict[int, list[Any]] = {}
         for r in db.execute(select(GalleryPhoto, m.taken_at).join(m, m.id == GalleryPhoto.file_id)
                             .where(GalleryPhoto.event_id.in_(ids), GalleryPhoto.file_id.in_(self.seen(db, user)))):
             rows.setdefault(r[0].event_id, []).append(r)
-        partly = self.unseen(db, user, GalleryPhoto.event_id, ids)
+        from_photos = {(r.event_id, r.place_id) for r in db.execute(select(GalleryPhoto.event_id, GalleryPhoto.place_id).where(GalleryPhoto.event_id.in_(ids)))}
         wanted = {e.place_id for e in events} | {p.place_id for rs in rows.values() for p, _ in rs}
         places = {p.id: p for p in db.scalars(select(GalleryPlace).where(GalleryPlace.id.in_([i for i in wanted if i] or [-1])))}
         gps = self.lib.shows_gps(user)
@@ -115,13 +117,10 @@ class Views:
         for e in events:
             mine = rows.get(e.id, [])
             shot = {p.file_id for p, _ in mine}
-            start, end, place = e.start_at, e.end_at, places.get(e.place_id)
-            title, cover = e.title, e.cover_file_id if e.cover_file_id in shot else next(iter(sorted(shot)), None)
-            if e.id in partly:
-                start, end = span([t for _, t in mine])
-                place = places.get(common_place([p for p, _ in mine]))
-                if e.auto_title:
-                    title = auto_title(start, end, place, [p for p, _ in mine])
+            cover = e.cover_file_id if e.cover_file_id in shot else next(iter(sorted(shot)), None)
+            start, end = span([t for _, t in mine])
+            place = places.get(common_place([p for p, _ in mine]) if (e.id, e.place_id) in from_photos else e.place_id)
+            title = auto_title(start, end, place, [p for p, _ in mine]) if e.auto_title else e.title
             out.append({"id": e.id, "title": title or "未命名事件", "auto_title": e.auto_title, "description": e.description,
                         "start_at": start, "end_at": end, "place_id": place.id if place else None,
                         "place": place_label(place, gps) if place else None, "project_id": e.project_id,

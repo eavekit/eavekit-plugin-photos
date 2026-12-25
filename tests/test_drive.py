@@ -264,3 +264,37 @@ def test_a_late_result_for_the_old_picture_is_refused(mixed):
         assert mixed.photos.save(db, "faces", item, {"faces": []}, item.sha256) is True
         db.commit()
     assert "太湖" not in str(me.get(f"/gallery/photos/{a}").json())
+
+
+@pytest.mark.parametrize("gone", ["trash", "purge", "remove"])
+def test_what_left_takes_its_traces_along(mixed, gone):
+    """受限的那张进回收站、彻底删掉、移出事件：标题、地点、时间和搜索里都不剩它的。"""
+    boss, who, (a, b, _) = mixed.client(BOSS), mixed.client(PLAIN, 2), mixed.ids
+    event = boss.get(f"/gallery/photos/{a}").json()["event_id"]
+    if gone == "remove":
+        assert boss.post(f"/gallery/events/{event}/photos", json={"remove": [b]}).status_code == 200
+    else:
+        boss.delete("/files", params={"ids": b})
+    if gone == "purge":
+        assert boss.delete("/files/purge", params={"ids": b}).status_code == 204
+    run(mixed)
+    for me in (who, boss):
+        one = me.get(f"/gallery/events/{event}").json()
+        assert (one["place"], one["photo_count"], one["cover"]["id"]) == ("太湖", 1, a) and "手术室" not in one["title"] and one["start_at"] == one["end_at"]
+    for q in ("手术室", "秘密医院"):
+        assert who.get("/gallery/events", params={"q": q}).json()["items"] == []
+
+
+def test_only_the_unseen_one_had_a_place(mixed):
+    boss, who, (a, b, _) = mixed.client(BOSS), mixed.client(PLAIN, 2), mixed.ids
+    event = boss.get(f"/gallery/photos/{a}").json()["event_id"]
+    boss.post("/gallery/photos/place", json={"file_ids": [a], "place_id": None})
+    assert boss.get(f"/gallery/events/{event}").json()["place"] == "秘密医院" and who.get(f"/gallery/events/{event}").json()["place"] is None
+    boss.delete("/files", params={"ids": b})
+    assert who.get(f"/gallery/events/{event}").json()["place"] is None
+    boss.delete("/files/purge", params={"ids": b})
+    run(mixed)
+    assert who.get(f"/gallery/events/{event}").json()["place"] is None
+    mine = boss.post("/gallery/places", json={"name": "湖心岛"}).json()["id"]  # 人给事件指定的照给
+    assert boss.patch(f"/gallery/events/{event}", json={"place_id": mine}).status_code == 200
+    assert who.get(f"/gallery/events/{event}").json()["place"] == "湖心岛"

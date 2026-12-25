@@ -1,6 +1,5 @@
 """事件"""
 
-from datetime import datetime
 from typing import Any
 
 from eavekit.words import match
@@ -35,12 +34,11 @@ def add(api: APIRouter, plugin: Any) -> None:
                page: int = Query(1, ge=1), page_size: int = Query(40, ge=1, le=200)):
         seen = views.seen(db, user)
         stmt = select(GalleryEvent).where(GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
-        if year is not None:
-            stmt = stmt.where(GalleryEvent.start_at >= datetime(year, 1, 1, tzinfo=CN),
-                              GalleryEvent.start_at < datetime(year + 1, 1, 1, tzinfo=CN))
         stmt = stmt.order_by(GalleryEvent.start_at.desc().nulls_last(), GalleryEvent.id.desc())
-        if q.strip() or place_id is not None:  # 按这个人看到的样子来找，不然能试出看不到的照片里有什么
+        if q.strip() or place_id is not None or year is not None:  # 按这个人看到的样子来找，不然能试出看不到的照片里有什么
             got = views.events(db, user, list(db.scalars(stmt)))
+            if year is not None:
+                got = [e for e in got if e["start_at"] and e["start_at"].astimezone(CN).year == year]
             if place_id is not None:
                 got = [e for e in got if e["place_id"] == place_id]
             if q.strip():  # 标题和说明，支持拼音和缩写
