@@ -261,6 +261,28 @@ class Album:
         """删掉人物和他的全部人脸特征、小图。照片不动。"""
         self.refresh_labels(db, faces.drop_person(db, person, self.root()))
 
+    @staticmethod
+    def hold_account(db: Session, user_id: int) -> None:
+        """同一个账号的关联和「不参与」排队来，提交时放开。不然两边同时点，会变成不参与了却还对应着。SQLite 本来就一个个写。"""
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(select(func.pg_advisory_xact_lock(0x65617670, user_id)))
+
+    def link(self, db: Session, person: GalleryPerson, user_id: int | None) -> bool:
+        """把人物对应到账号，空的是解除。这个人选了不参与就不对应，返回假。"""
+        if user_id is not None:
+            self.hold_account(db, user_id)
+            if self.lib.opted_out(db, user_id):
+                return False
+        person.user_id = user_id
+        return True
+
+    def opt_out(self, db: Session, user_id: int, on: bool) -> int:
+        """本人选不参与，或者改回参与。返回删了几个人物，只删已经对应到这个账号的。"""
+        self.hold_account(db, user_id)
+        self.lib.set_opted_out(db, user_id, on)
+        db.flush()
+        return self.drop_account(db, user_id) if on else 0
+
     def drop_account(self, db: Session, user_id: int) -> int:
         """删掉对应到这个账号的人物和人脸特征，返回删了几个。账号停用很久、本人不想参与时用。"""
         rows = db.scalars(select(GalleryPerson).where(GalleryPerson.user_id == user_id)).all()

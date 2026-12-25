@@ -245,7 +245,7 @@ def test_opt_out(tmp_path):
     assert link(9) == 400 and link(2) == 200
     assert s.get(f"/gallery/people/{pid}").json()["user_name"] == "账号2"
     assert [p["id"] for p in s.get("/gallery/me", 2).json()["people"]] == [pid]
-    assert s.post("/gallery/me/opt-out", {"on": True}, 2).json() == {"opt_out": True, "removed": 1}
+    assert s.post("/gallery/me/opt-out", {"on": True}, 2).json()["removed"] == 1
     assert s.count(GalleryFace) == 0 and s.count(GalleryPhoto) == 1
     s.save("faces", a, {"faces": [face(1)]})
     pid = s.get("/gallery/people").json()["items"][0]["id"]

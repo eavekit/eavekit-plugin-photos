@@ -100,8 +100,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             same = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name, GalleryPerson.id != person_id)) \
                 if name else None
             if same is not None and db.scalar(select(GalleryFace.id).where(GalleryFace.person_id == same.id).limit(1)) is None:
-                # 那个人一张照片都不剩了，只占着名字：备注和账号接过来
-                p.note, p.user_id = p.note or same.note, p.user_id or same.user_id
+                # 那个人一张照片都不剩了，只占着名字。只让出名字：同名的不一定是同一个人，备注和账号不能跟着过来
                 db.delete(same)
                 db.flush()
             elif same is not None:
@@ -116,9 +115,8 @@ def add(api: APIRouter, plugin: Any) -> None:
             if uid is not None:
                 if not lib.accounts or uid not in host.people(db, [uid]):
                     raise HTTPException(400, "账号不存在")
-                if lib.opted_out(db, uid):
-                    raise HTTPException(409, "这位成员选择了不参与人脸识别，不能把人物关联到他的账号")
-            p.user_id = uid
+            if not album.link(db, p, uid):
+                raise HTTPException(409, "这位成员选择了不参与人脸识别，不能把人物关联到他的账号")
         if data.get("cover_face_id"):
             f = db.get(GalleryFace, data["cover_face_id"])
             if f is None or f.person_id != person_id:

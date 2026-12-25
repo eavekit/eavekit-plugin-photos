@@ -1,6 +1,8 @@
 """和真的网盘装在一起，照片就是网盘里的图片，站点一行代码不用写。"""
 
 import io
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,10 +11,11 @@ from eavekit_drive import DrivePlugin
 from eavekit_drive.models import FileItem
 from eavekit_drive.ports import rt
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session
 from test_photos import face
 
-from eavekit_photos import GalleryFace, GalleryPhoto, GalleryPlace, PhotosPlugin
+from eavekit_photos import GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace, PhotosPlugin
 from eavekit_photos.sign import Signer
 
 PLAIN = "files:view files:upload files:delete gallery:view"
@@ -321,7 +324,8 @@ def test_anyone_may_stay_out(tmp_path):
             pid = recognize()
             assert boss.patch(f"/gallery/people/{pid}", json={"name": "张三", "user_id": 1}).status_code == 200
             assert me.get("/gallery/me").json()["people"][0]["name"] == "张三" and lab.client().get("/gallery/me").status_code == 401
-            assert me.post("/gallery/me/opt-out", json={"on": True}).json() == {"opt_out": True, "removed": 1}
+            assert me.post("/gallery/me/opt-out", json={"on": True}).json()["note"].startswith("删掉了对应到你的 1 个人物")
+            assert "什么也没有删" in me.post("/gallery/me/opt-out", json={"on": True}).json()["note"]
             assert boss.get("/gallery/people").json()["items"] == [] and not list(tmp_path.rglob("photos/**/*.jpg"))
             assert boss.patch(f"/gallery/people/{recognize()}", json={"user_id": 1}).status_code == 409
             assert me.post("/gallery/me/opt-out", json={"on": False}).json()["opt_out"] is False
@@ -343,4 +347,28 @@ def test_a_name_is_free_again_when_nothing_is_left(mixed):
     assert mixed.client(PLAIN, 2).delete("/files", params={"ids": a}).status_code == 204  # 是 2 号传的
     assert boss.delete("/files/purge", params={"ids": a}).status_code == 204
     got = boss.patch(f"/gallery/people/{people['李四']}", json={"name": "张三"})
-    assert got.status_code == 200 and got.json()["note"] == "同事"
+    assert got.status_code == 200 and got.json()["note"] == "" and got.json()["user_id"] is None  # 只让出名字
+
+
+def test_linking_and_staying_out_take_turns(lab):
+    """管理员正在关联，本人同时选不参与：不能变成不参与了却还对应着。"""
+    if not (url := os.environ.get("EAVEKIT_TEST_DB")):
+        pytest.skip("SQLite 本来就一个个写")
+    rt.queue.stop()
+    eng, album = create_engine(url), lab.photos.album
+    with Session(eng) as db:
+        db.add(GalleryPerson(id=1, name="张三"))
+        db.commit()
+    with Session(eng) as admin, Session(eng) as mine, ThreadPoolExecutor(1) as pool:
+        assert album.link(admin, admin.get(GalleryPerson, 1), 5)
+        admin.flush()
+        waiting = pool.submit(lambda: (album.opt_out(mine, 5, True), mine.commit()))
+        with pytest.raises(TimeoutError):
+            waiting.result(0.5)
+        admin.commit()
+        assert waiting.result(10)[0] == 1
+    with Session(eng) as db:
+        assert db.get(GalleryPerson, 1) is None
+        db.add(p := GalleryPerson(id=2, name="李四"))
+        assert album.link(db, p, 5) is False and p.user_id is None
+    eng.dispose()

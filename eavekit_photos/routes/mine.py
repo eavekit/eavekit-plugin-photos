@@ -38,11 +38,15 @@ def add(api: APIRouter, plugin: Any) -> None:
 
     @api.post("/me/opt-out")
     def set_opt_out(body: OptIn, request: Request, user: Any = host.user(), db: Session = host.db()):
-        """on=true：删掉对应到你的人物和人脸特征，以后不能再对应到你；on=false：以后可以再对应，已删的不会回来。
+        """on=true：删掉已经对应到你的人物和人脸特征，以后不能再对应到你；on=false：以后可以再对应，已删的不会回来。
+        没对应上的删不到，note 里说明，页面要显示给他看。
 
         照片不动。新照片里同一个人还会被分到一个没名字的组，但没人能把它对应到这个账号。"""
-        n = album.drop_account(db, user.id) if body.on else 0
-        lib.set_opted_out(db, user.id, body.on)
+        n = album.opt_out(db, user.id, body.on)
         host.audit(db, user, "gallery.opt_out", "不参与人脸识别" if body.on else "恢复参与人脸识别", f"删除人物 {n} 个", request)
         db.commit()
-        return {"opt_out": body.on, "removed": n}
+        note = ""
+        if body.on:
+            note = f"删掉了对应到你的 {n} 个人物。" if n else "没有对应到你的人物，所以什么也没有删。"
+            note += "照片里还有没对应到你的脸，请找管理照片的人处理。"
+        return {"opt_out": body.on, "removed": n, "note": note}
