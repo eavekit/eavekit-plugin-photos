@@ -263,9 +263,11 @@ class Album:
         self.refresh_labels(db, files)
         return dst
 
-    def drop_person(self, db: Session, person: GalleryPerson) -> None:
-        """删掉人物和他的全部人脸特征、小图。照片不动。"""
-        self.refresh_labels(db, faces.drop_person(db, person, self.root()))
+    def drop_person(self, db: Session, person: GalleryPerson) -> int:
+        """删掉人物和他的全部人脸特征、小图，返回涉及几张照片。照片不动。"""
+        files = faces.drop_person(db, person, self.root())
+        self.refresh_labels(db, files)
+        return len(files)
 
     @staticmethod
     def hold_account(db: Session, user_id: int) -> None:

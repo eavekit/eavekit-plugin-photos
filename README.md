@@ -154,6 +154,7 @@ kit = Kit(Site(), [photos])
 | `GET /gallery/people/{person_id}/similar` | `gallery:view`、`gallery:people` | 最像的其他人物，用来建议合并 |
 | `GET /gallery/people/{person_id}/related` | `gallery:view`、`gallery:people` | 参加过的事件、去过的地点、常一起出现的人 |
 | `PATCH /gallery/people/{person_id}` | `gallery:people`、`gallery:edit` | 改名字、备注、封面，隐藏，对应到账号 |
+| `DELETE /gallery/people/{person_id}` | `gallery:view`、`gallery:people`、`gallery:edit` | 删掉人物、他的人脸特征和小图，照片不动，找不回来。里面有自己看不到的照片不让删。要先过 `step_up`，站点没有这个能力就没有这个接口 |
 | `POST /gallery/people/{person_id}/merge` | `gallery:people`、`gallery:edit` | 并到另一个人 |
 | `POST /gallery/faces/{face_id}` | `gallery:people`、`gallery:edit` | 把一张脸移给别人，或另开一个人 |
 | `GET /gallery/faces/{face_id}/thumb` | 公开，凭地址里短期有效的签名 | 人脸小图 |
@@ -183,6 +184,7 @@ kit = Kit(Site(), [photos])
   - 一张脸都不想认的，关掉设置「人脸识别」。
 
   站点决定人人都参与的，在自己的 `Library` 里写 `may_opt_out = False`，就没有「不参与」的接口，`GET /gallery/me` 里的 `may_opt_out` 是假，页面照它收起按钮。以前选过不参与的照样算数。这样做要事先告诉每个人会认脸。
+- 管理照片的人能在接口里删掉一个人物，见「接口」。以后的新照片里他仍会被认成一个没名字的组。
 - `photos.album.drop_account(db, 账号编号)` 删掉一个账号的人脸数据，账号停用时用。
 - 人脸小图的接口不用登录，因为 `<img>` 带不了登录信息，靠地址里一两个小时有效的签名。签名的钥匙默认每次启动换一把，重启后已经打开的页面要刷新；站点有 `vault` 能力时不会这样，没有的可以传 `signer=Signer(固定的钥匙)`。
 
@@ -232,6 +234,10 @@ kit = Kit(Site(), [photos])
 - 照片到几万张以上时，归人的速度没测过。
 
 ## 升级记录
+
+### 0.2.4
+
+加删除人物的接口，前端 `usePerson` 多一个 `remove`。站点要有 `step_up` 能力才有。没有升级步骤，能直接退回 0.2.3。
 
 ### 0.2.3
 

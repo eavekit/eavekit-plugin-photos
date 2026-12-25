@@ -395,3 +395,22 @@ def test_merging_waits_for_staying_out(lab):
     with Session(eng) as db:
         assert [(p.id, p.user_id) for p in db.scalars(select(GalleryPerson))] == [(2, None)]
     eng.dispose()
+
+
+def test_removing_a_person(mixed, tmp_path):
+    boss, some, (a, b, c) = mixed.client(BOSS), mixed.client(f"{PEOPLE} gallery:edit", 3), mixed.ids
+    people = {p["name"]: p["id"] for p in boss.get("/gallery/people").json()["items"]}
+    zhang, li = (f"/gallery/people/{people[n]}" for n in ("张三", "李四"))
+    assert mixed.client(PEOPLE, 3).delete(zhang).status_code == 403 and some.delete(li).status_code == 404
+    with mixed.site.session() as db:  # 张三也在一张受限的照片里
+        mixed.photos.save(db, "faces", db.get(FileItem, b), {"faces": [face(1, 5), face(2, 6)]})
+        db.commit()
+    assert "看不到" in some.delete(zhang).json()["detail"]
+    mixed.site.verified = False
+    assert boss.delete(zhang).status_code == 428 and boss.get(zhang).status_code == 200
+    mixed.site.verified = True
+    thumbs = len(list(tmp_path.rglob("photos/**/*.jpg")))
+    assert boss.delete(zhang).json() == {"faces": 2, "photos": 2}
+    assert boss.get(zhang).status_code == 404 and len(list(tmp_path.rglob("photos/**/*.jpg"))) == thumbs - 2
+    assert seen(boss) == {a, b, c} and seen(boss, q="张三") == set() and boss.get(li).status_code == 200
+    assert (1, "gallery.person_delete", "张三", "删除 2 张脸的特征，涉及 2 张照片") in mixed.site.audits

@@ -273,3 +273,11 @@ def test_a_site_may_close_the_way_out(tmp_path):
     s.save("faces", a, {"faces": [face(1)]})
     pid = s.get("/gallery/people").json()["items"][0]["id"]
     assert s.http.patch(f"/gallery/people/{pid}", json={"user_id": 2}, headers={"X-User": "1"}).status_code == 409  # 以前选过的照样算数
+
+
+def test_no_removing_without_verifying(s):
+    """这个站点没有 step_up。"""
+    a = s.add(taken_at=T0)
+    s.save("faces", a, {"faces": [face(1)]})
+    pid = s.get("/gallery/people").json()["items"][0]["id"]
+    assert s.http.delete(f"/gallery/people/{pid}", headers={"X-User": "1"}).status_code == 405

@@ -98,7 +98,9 @@ export function usePerson(host, id, { onError } = {}) {
     person.value.faces = person.value.faces.filter((x) => x.id !== faceId)
     await load()
   }
-  return { person, related, similar, others, review, pages, load, loadPerson, save, mergeInto, absorb, reject }
+  // 删掉人物和人脸特征，照片不动，找不回来。给 { faces, photos }。站点做不到重新验证身份时没有这个接口
+  const remove = () => host.api.del(url())
+  return { person, related, similar, others, review, pages, load, loadPerson, save, mergeInto, absorb, reject, remove }
 }
 
 // 一次事件

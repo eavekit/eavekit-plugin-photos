@@ -4,7 +4,7 @@ from typing import Any
 
 from eavekit import public
 from eavekit.words import match
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -140,6 +140,21 @@ def add(api: APIRouter, plugin: Any) -> None:
         host.audit(db, user, "gallery.merge_person", dst.name or f"#{dst.id}", f"#{person_id} → #{body.into}")
         db.commit()
         return views.people(db, user, [dst])[0]
+
+    if "step_up" in host.capabilities:  # 删了找不回来，做不到重新验证身份的站点就没有这个接口
+        @api.delete("/people/{person_id}")
+        def delete_person(person_id: int, request: Request, user: Any = host.user("gallery:view", "gallery:people", "gallery:edit"), db: Session = host.db()):
+            """删掉人物和他的人脸特征、小图，找不回来。照片不动。里面有自己看不到的照片就不许删。"""
+            p = views.open(db, user, GalleryPerson, person_id, "人物")
+            here = select(GalleryFace.id).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id)
+            if db.scalar(lib.alive(here.where(GalleryFace.file_id.not_in(views.seen(db, user)))).limit(1)) is not None:
+                raise HTTPException(403, "这个人物里还有你看不到的照片，不能删")
+            host.step_up(db, request, user, "删除人物和人脸特征")
+            name, faces = p.name or f"#{p.id}", db.scalar(select(func.count()).select_from(GalleryFace).where(GalleryFace.person_id == person_id)) or 0
+            photos = album.drop_person(db, p)
+            host.audit(db, user, "gallery.person_delete", name, f"删除 {faces} 张脸的特征，涉及 {photos} 张照片", request)
+            db.commit()
+            return {"faces": faces, "photos": photos}
 
     @api.post("/faces/{face_id}")
     def set_face(face_id: int, body: FaceIn, user: Any = host.user("gallery:people", "gallery:edit"), db: Session = host.db()):
