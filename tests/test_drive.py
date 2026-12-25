@@ -10,6 +10,7 @@ from eavekit import Kit, KitError, testing
 from eavekit_drive import DrivePlugin
 from eavekit_drive.models import FileItem
 from eavekit_drive.ports import rt
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
@@ -371,4 +372,26 @@ def test_linking_and_staying_out_take_turns(lab):
         assert db.get(GalleryPerson, 1) is None
         db.add(p := GalleryPerson(id=2, name="李四"))
         assert album.link(db, p, 5) is False and p.user_id is None
+    eng.dispose()
+
+
+def test_merging_waits_for_staying_out(lab):
+    """本人正在选不参与，管理员同时把他的人物并到别人那里：账号不能跟着过去。"""
+    if not (url := os.environ.get("EAVEKIT_TEST_DB")):
+        pytest.skip("SQLite 本来就一个个写")
+    rt.queue.stop()
+    eng, album = create_engine(url), lab.photos.album
+    with Session(eng) as db:
+        db.add_all([GalleryPerson(id=1, name="张三", user_id=5), GalleryPerson(id=2, name="")])
+        db.commit()
+    with Session(eng) as mine, Session(eng) as admin, ThreadPoolExecutor(1) as pool:
+        assert album.opt_out(mine, 5, True) == 1
+        waiting = pool.submit(album.merge_people, admin, 1, 2)
+        with pytest.raises(TimeoutError):
+            waiting.result(0.5)
+        mine.commit()
+        with pytest.raises(HTTPException):
+            waiting.result(10)
+    with Session(eng) as db:
+        assert [(p.id, p.user_id) for p in db.scalars(select(GalleryPerson))] == [(2, None)]
     eng.dispose()

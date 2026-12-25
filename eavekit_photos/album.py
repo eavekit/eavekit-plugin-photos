@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from eavekit.words import match
+from fastapi import HTTPException
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
@@ -253,6 +254,11 @@ class Album:
 
     def merge_people(self, db: Session, src_id: int, dst_id: int) -> GalleryPerson:
         """把 src 的脸都归给 dst，删掉 src。"""
+        src = db.get(GalleryPerson, src_id)
+        if src is not None and src.user_id is not None:  # 账号会跟着过去，和本人选不参与排队来
+            self.hold_account(db, src.user_id)
+            if db.get(GalleryPerson, src_id, populate_existing=True) is None:
+                raise HTTPException(404, "人物不存在")  # 等的时候本人选了不参与，已经删掉
         dst, files = faces.merge(db, src_id, dst_id)
         self.refresh_labels(db, files)
         return dst

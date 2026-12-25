@@ -48,5 +48,5 @@ def add(api: APIRouter, plugin: Any) -> None:
         note = ""
         if body.on:
             note = f"删掉了对应到你的 {n} 个人物。" if n else "没有对应到你的人物，所以什么也没有删。"
-            note += "照片里还有没对应到你的脸，请找管理照片的人处理。"
+            note += "如果照片里还有没对应到你的脸，请找管理照片的人处理。"
         return {"opt_out": body.on, "removed": n, "note": note}
