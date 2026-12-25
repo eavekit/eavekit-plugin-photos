@@ -1,0 +1,171 @@
+"""人物"""
+
+from typing import Any
+
+from eavekit import public
+from eavekit.words import match
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import faces as F
+from ..models import GalleryFace, GalleryPerson
+from ._common import MergeIn, account_name, get_or_404
+
+
+class PersonIn(BaseModel):
+    name: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=255)
+    hidden: bool | None = None
+    user_id: int | None = None
+    cover_face_id: int | None = None
+
+
+class FaceIn(BaseModel):
+    # 归给某人；null = 不是这个人，也不再自动归。new_name 不为空时新建一个人物再归给他
+    person_id: int | None = None
+    new_name: str | None = Field(default=None, max_length=64)
+
+
+def add(api: APIRouter, plugin: Any) -> None:
+    host, lib, album, views = plugin.kit.host, plugin.library, plugin.album, plugin.views
+    m = lib.model
+
+    @api.get("/people")
+    def people(user: Any = host.user("gallery:view", "gallery:people"), db: Session = host.db(), q: str = "",
+               named: bool | None = None, hidden: bool = False, min_faces: int = Query(1, ge=1),
+               page: int = Query(1, ge=1), page_size: int = Query(60, ge=1, le=200)):
+        """人物：有名字的在前，按照片数排；没名字的是自动分出来的组。"""
+        stmt = select(GalleryPerson).where(GalleryPerson.hidden.is_(hidden), GalleryPerson.face_count >= min_faces)
+        if named is True:
+            stmt = stmt.where(GalleryPerson.name != "")
+        elif named is False:
+            stmt = stmt.where(GalleryPerson.name == "")
+        if q.strip():  # 支持拼音和缩写
+            if hidden:
+                ids = match.match_ids(db, select(GalleryPerson.id, GalleryPerson.name).where(GalleryPerson.hidden.is_(True)),
+                                      q, names=True)
+            else:
+                ids = lib.find_people(db, q)
+            stmt = stmt.where(GalleryPerson.id.in_(ids or [-1]))
+        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        stmt = stmt.order_by((GalleryPerson.name == "").asc(), GalleryPerson.photo_count.desc(), GalleryPerson.id)
+        rows = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+        linked = [p.user_id for p in rows if p.user_id] if lib.accounts else []
+        users = host.people(db, linked) if linked else {}
+        shown = views.shown_faces(db, user, rows)
+        return {"total": total, "page": page, "page_size": page_size,
+                "items": [views.person(p, users[p.user_id].name if p.user_id in users else None, faces=shown) for p in rows]}
+
+    @api.get("/people/{person_id}")
+    def person(person_id: int, user: Any = host.user("gallery:view", "gallery:people"), db: Session = host.db(),
+               page: int = Query(1, ge=1), page_size: int = Query(120, ge=1, le=300), review: bool = False):
+        """人物详情和他的脸。review=true 时按相似度从低到高排，先看最可能分错的。"""
+        p = get_or_404(db, GalleryPerson, person_id, "人物")
+        stmt = lib.visible(db, user, select(GalleryFace).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id))
+        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        order = (GalleryFace.similarity.asc().nulls_last(),) if review else (m.taken_at.desc().nulls_last(), GalleryFace.id.desc())
+        faces = db.scalars(stmt.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
+        return {**views.person(p, account_name(plugin, db, p.user_id), faces=views.shown_faces(db, user, [p])),
+                "faces_total": total, "faces": [views.face(f) for f in faces]}
+
+    @api.get("/people/{person_id}/similar")
+    def similar(person_id: int, user: Any = host.user("gallery:view", "gallery:people"), db: Session = host.db(),
+                limit: int = Query(8, ge=1, le=30)):
+        """和这个人最像的其他人物，用来建议合并：被分成两组的同一个人通常排在最前面。"""
+        p = get_or_404(db, GalleryPerson, person_id, "人物")
+        me = F.to_vec(p.vec_sum)
+        if len(me) != F.DIM:
+            return {"items": []}
+        me = F.unit(me)
+        scored = []
+        for other in db.scalars(select(GalleryPerson).where(GalleryPerson.id != person_id, GalleryPerson.face_count > 0)):
+            v = F.to_vec(other.vec_sum)
+            if len(v) == F.DIM:
+                scored.append((F.dot(me, F.unit(v)), other))
+        scored.sort(key=lambda x: -x[0])
+        floor = host.setting("face_threshold") - 0.15
+        shown = views.shown_faces(db, user, [o for _, o in scored[:limit]])
+        return {"items": [{**views.person(o, faces=shown), "similarity": round(s, 3)} for s, o in scored[:limit] if s >= floor]}
+
+    @api.patch("/people/{person_id}")
+    def update_person(person_id: int, body: PersonIn, user: Any = host.user("gallery:people", "gallery:edit"),
+                      db: Session = host.db()):
+        p = get_or_404(db, GalleryPerson, person_id, "人物")
+        data = body.model_dump(exclude_unset=True)
+        if "name" in data:
+            name = (data["name"] or "").strip()
+            same = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name, GalleryPerson.id != person_id)) \
+                if name else None
+            if same is not None:
+                raise HTTPException(409, f"已经有叫「{name}」的人物 #{same.id}，要合并请用「合并到…」")
+            p.name = name
+        if "note" in data:
+            p.note = data["note"] or ""
+        if "hidden" in data:
+            p.hidden = bool(data["hidden"])
+        if "user_id" in data:
+            uid = data["user_id"]
+            if uid is not None:
+                if not lib.accounts or uid not in host.people(db, [uid]):
+                    raise HTTPException(400, "账号不存在")
+                if lib.opted_out(db, uid):
+                    raise HTTPException(409, "这位成员选择了不参与人脸识别，不能把人物关联到他的账号")
+            p.user_id = uid
+        if data.get("cover_face_id"):
+            f = db.get(GalleryFace, data["cover_face_id"])
+            if f is None or f.person_id != person_id:
+                raise HTTPException(400, "封面必须是这个人的脸")
+            views.check_files(db, user, [f.file_id])  # 不能拿自己看不到的照片里的脸当封面
+            p.cover_face_id = f.id
+        db.flush()
+        album.refresh_labels(db, F.person_files(db, person_id))
+        host.audit(db, user, "gallery.person", p.name or f"#{p.id}", str(data))
+        db.commit()
+        return views.person(p, faces=views.shown_faces(db, user, [p]))
+
+    @api.post("/people/{person_id}/merge")
+    def merge_person(person_id: int, body: MergeIn, user: Any = host.user("gallery:people", "gallery:edit"),
+                     db: Session = host.db()):
+        if person_id == body.into:
+            raise HTTPException(400, "不能合并到自己")
+        get_or_404(db, GalleryPerson, person_id, "人物")
+        get_or_404(db, GalleryPerson, body.into, "目标人物")
+        dst = album.merge_people(db, person_id, body.into)
+        host.audit(db, user, "gallery.merge_person", dst.name or f"#{dst.id}", f"#{person_id} → #{body.into}")
+        db.commit()
+        return views.person(dst, faces=views.shown_faces(db, user, [dst]))
+
+    @api.post("/faces/{face_id}")
+    def set_face(face_id: int, body: FaceIn, user: Any = host.user("gallery:people", "gallery:edit"), db: Session = host.db()):
+        f = get_or_404(db, GalleryFace, face_id, "人脸")
+        if db.scalar(lib.visible(db, user, select(m.id).where(m.id == f.file_id))) is None:
+            raise HTTPException(404, "人脸不存在")  # 看不到照片就不能拿到脸
+        pid = body.person_id
+        if body.new_name and body.new_name.strip():
+            name = body.new_name.strip()
+            p = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name))
+            if p is None:
+                p = GalleryPerson(name=name, face_count=0, photo_count=0, hidden=False)
+                db.add(p)
+                db.flush()
+            pid = p.id
+        elif pid is not None:
+            get_or_404(db, GalleryPerson, pid, "人物")
+        album.set_face(db, f, pid)
+        db.commit()
+        return views.face(f)
+
+    @api.get("/faces/{face_id}/thumb", dependencies=[public("图片地址带不了登录信息，靠地址里短期有效的签名")])
+    def face_thumb(face_id: int, db: Session = host.db(), k: str = ""):
+        if not plugin.signer.check(face_id, k):
+            raise HTTPException(403, "链接已过期，请刷新页面")
+        f = db.get(GalleryFace, face_id)
+        if f is None or not f.thumb:
+            raise HTTPException(404, "没有头像")
+        p = album.root() / f.thumb
+        if not p.is_file():
+            raise HTTPException(404, "没有头像")
+        return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})

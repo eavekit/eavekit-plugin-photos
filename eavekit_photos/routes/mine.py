@@ -1,0 +1,48 @@
+"""本人的人脸数据：看自己对应到的人物、解除对应、选择不参与人脸识别。登录了就能用，只管自己。"""
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..faces import person_files
+from ..models import GalleryPerson
+
+
+class OptIn(BaseModel):
+    on: bool
+
+
+def add(api: APIRouter, plugin: Any) -> None:
+    host, lib, album = plugin.kit.host, plugin.library, plugin.album
+
+    @api.get("/me")
+    def my_faces(user: Any = host.user(), db: Session = host.db()):
+        return {"opt_out": lib.opted_out(db, user.id),
+                "people": [{"id": p.id, "name": p.name, "face_count": p.face_count, "photo_count": p.photo_count, "hidden": p.hidden}
+                           for p in db.scalars(select(GalleryPerson).where(GalleryPerson.user_id == user.id))]}
+
+    @api.post("/me/unbind/{person_id}")
+    def unbind_me(person_id: int, request: Request, user: Any = host.user(), db: Session = host.db()):
+        p = db.get(GalleryPerson, person_id)
+        if p is None or p.user_id != user.id:
+            raise HTTPException(404, "这个人物没有关联到你")
+        p.user_id = None
+        db.flush()
+        album.refresh_labels(db, person_files(db, person_id))
+        host.audit(db, user, "gallery.self_unbind", p.name or f"#{p.id}", request=request)
+        db.commit()
+        return {"ok": True}
+
+    @api.post("/me/opt-out")
+    def set_opt_out(body: OptIn, request: Request, user: Any = host.user(), db: Session = host.db()):
+        """on=true：删掉对应到你的人物和人脸特征，以后不能再对应到你；on=false：以后可以再对应，已删的不会回来。
+
+        照片不动。新照片里同一个人还会被分到一个没名字的组，但没人能把它对应到这个账号。"""
+        n = album.drop_account(db, user.id) if body.on else 0
+        lib.set_opted_out(db, user.id, body.on)
+        host.audit(db, user, "gallery.opt_out", "不参与人脸识别" if body.on else "恢复参与人脸识别", f"删除人物 {n} 个", request)
+        db.commit()
+        return {"opt_out": body.on, "removed": n}

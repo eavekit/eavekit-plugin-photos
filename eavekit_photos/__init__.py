@@ -1,0 +1,119 @@
+"""照片识别插件：照片里的文字、人脸、场景，把同一个人的脸归到一起，照片按时间和地点归类。接法见 README.md。
+
+识别不在这里做，交给有显卡的电脑，或者用 local 里的在本机算。没有能识别的机器时，归地点、归事件和浏览照常。
+"""
+
+import logging
+import secrets
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from eavekit import Permission, Plugin, Setting, Task
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import scenes
+from .album import KINDS, Album
+from .drive import FromDrive
+from .library import Library
+from .models import Base, GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
+from .routes import build_routers
+from .sign import Signer
+from .views import Views
+
+__all__ = ["Album", "GalleryEvent", "GalleryFace", "GalleryPerson", "GalleryPhoto", "GalleryPlace", "Library", "PhotosPlugin"]
+
+log = logging.getLogger("eavekit.photos")
+MAX_TEXT = 500_000
+
+
+class PhotosPlugin(Plugin):
+    """library    站点的照片，见 library.py。不给就用网盘插件里的图片
+    faces_dir     放人脸小图的目录，不给就用站点的 data_dir，这时站点要有 storage 能力
+    signer        给小图地址签名。不给就用启动时随机的钥匙，重启后已经打开的页面要刷新
+    """
+
+    name = "photos"
+    title = "照片识别"
+    protocol = "0.1"
+    version = "0.1.0"
+    project = "eavekit/eavekit-plugin-photos"
+    depends = ("eavekit/eavekit-plugin-drive >=0.1.2",)  # 站点自己给照片的不用，见 __init__
+    uses = ("vault",)
+    metadata = Base.metadata
+    permissions = (
+        Permission("gallery:view", "看图集", "图集"),
+        Permission("gallery:edit", "整理图集", "图集"),
+        Permission("gallery:people", "看人物", "图集"),
+    )
+    settings = (
+        Setting("gallery_faces", "人脸识别", True),
+        Setting("gallery_scene", "场景标签", True),
+        Setting("face_threshold", "同一人相似度阈值", 0.45, "调高分得更细，更少误合并", least=0.1, most=0.95),
+        Setting("face_min_size", "最小人脸", 40, "更小的脸不单独开新人物，但能归到已有的人", unit="像素", least=0),
+        Setting("event_gap_hours", "事件间隔", 4, "拍摄时间相隔不超过这么多小时的照片算同一次活动", unit="小时", least=0),
+        Setting("place_radius_m", "地点半径", 500, "相距不超过这么多米算同一个地点", unit="米", least=1),
+        Setting("scene_labels", "场景标签表", "", "逗号隔开，空着就用自带的一组"),
+    )
+
+    def __init__(self, library: Library | None = None, *, faces_dir: Callable[[], Path] | None = None, signer: Signer | None = None) -> None:
+        self.library = library = library or FromDrive()
+        by_drive = isinstance(library, FromDrive)
+        if not by_drive:
+            self.depends = ()
+        self.needs = (() if faces_dir else ("storage",)) + (("people",) if library.accounts else ()) + (("files.photos",) if by_drive else ())
+        self.signer = signer or Signer(secrets.token_bytes(32))
+        self.album = Album(library, lambda key: self.kit.host.setting(key),
+                           faces_dir or (lambda: self.kit.host.data_dir(self.name)))
+        self.views = Views(library, self.album, self.signer, lambda *a: self.kit.host.can(*a))
+        self.tasks = (Task("照片归进事件", self.tick, minutes=2),)
+        self.on = {"file.derived": self.album.added, "file.replaced": self.album.replaced,
+                   "file.purged": lambda db, item: self.album.forget(db, item.id)}
+
+    def setup(self, kit: Any) -> None:
+        super().setup(kit)
+        self.signer.vault = lambda: kit.service("vault")
+        if isinstance(self.library, FromDrive):
+            self.library.kit = kit
+
+    def routers(self):
+        return build_routers(self)
+
+    def tick(self, db: Session) -> None:
+        if isinstance(self.library, FromDrive):
+            self.library.catch_up(db, self.album)
+            db.commit()
+        n = self.album.group_events(db)
+        db.commit()
+        if n:
+            log.info("%s 张照片归入事件", n)
+
+    # ---------------- 识别 ----------------
+
+    def params(self, kind: str) -> dict[str, Any] | None:
+        """派任务时附带的参数。现在只有场景标签表，没设就不带，识别的一方用自带的一组。"""
+        found = scenes.parse_labels(self.kit.host.setting("scene_labels")) if kind == "scene" else []
+        return {"labels": found} if found else None
+
+    def save(self, db: Session, kind: str, item: Any, res: dict[str, Any]) -> None:
+        """存识别结果，kind 是 ocr、faces 或 scene，res 的格式见 README。调用方提交。"""
+        if kind == "faces":
+            self.album.save_faces(db, item, res)
+        elif kind == "scene":
+            self.album.save_scene(db, item, res)
+        elif kind == "ocr":
+            text = str(res.get("text") or "").replace("\x00", "")[:MAX_TEXT]
+            self.library.save_text(db, item, text, {"engine": str(res.get("engine", ""))[:60], "chars": len(text),
+                                                    "seconds": res.get("seconds")})
+        else:
+            raise ValueError(f"不认识的种类 {kind}")
+
+    def todo(self, db: Session, kind: str, limit: int = 20) -> Sequence[Any]:
+        """还没做过 faces 或 scene 的照片，新的在前。没有任务队列的站点用它找活。关掉的种类是空的。"""
+        switch, _ = KINDS[kind]
+        if not self.kit.host.setting(switch):
+            return []
+        m = self.library.model
+        stmt = select(m).join(GalleryPhoto, GalleryPhoto.file_id == m.id).where(getattr(GalleryPhoto, f"{kind}_at").is_(None))
+        return db.scalars(self.library.alive(stmt).order_by(m.id.desc()).limit(limit)).all()

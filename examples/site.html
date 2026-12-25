@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>照片</title>
+<script type="importmap">{ "imports": { "vue": "https://cdn.jsdelivr.net/npm/vue@3.5/dist/vue.esm-browser.prod.js", "eavekit-web": "/eavekit-web.js" } }</script>
+<style>
+body { font: 15px/1.6 system-ui, sans-serif; max-width: 1080px; margin: 24px auto; padding: 0 16px; }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.wall img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; }
+.who { border: 0; background: none; cursor: pointer; font: inherit; }
+.who img { display: block; width: 64px; height: 64px; border-radius: 50%; object-fit: cover; margin: 0 auto; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>照片</h1>
+  <form class="row" @submit.prevent="show({ q })">
+    <input v-model="q" placeholder="搜人名、地点、事件、场景" aria-label="搜索">
+    <button>搜</button>
+    <button type="button" @click="q = ''; show({})">全部</button>
+  </form>
+  <div class="row"><button v-for="p in people" :key="p.id" class="who" @click="open(p)"><img :src="'/api/' + p.cover" alt="">{{ p.label }}</button></div>
+  <div class="row"><button v-for="e in events" :key="e.id" @click="show({ event_id: e.id })">{{ e.title }}，{{ e.photo_count }} 张</button></div>
+  <form v-if="person" class="row" @submit.prevent="rename">
+    <input v-model="name" placeholder="这是谁" aria-label="名字"><button>保存</button>
+    <span>{{ person.photo_count }} 张照片</span>
+    <button v-for="s in similar" :key="s.id" type="button" @click="join(s)">和{{ s.label }}是同一个人，合并</button>
+  </form>
+  <p>{{ error || `共 ${total} 张` }}</p>
+  <div class="wall"><img v-for="p in photos" :key="p.id" :src="'/thumb/' + p.id" :alt="p.name" loading="lazy"></div>
+  <p v-if="photos.length < total"><button :disabled="loading" @click="more">再看一些</button></p>
+</div>
+<script type="module">
+import { createApp, ref } from 'vue'
+import { usePerson, usePhotoPages } from '/kit/index.js'
+
+async function call(method, path, body, params = {}) {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''))
+  const r = await fetch(`/api${path}?${q}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+  const data = r.status === 204 ? null : await r.json()
+  if (!r.ok) throw new Error(data?.detail || '出错了')
+  return data
+}
+const host = {
+  api: {
+    get: (path, params) => call('GET', path, null, params),
+    post: (path, body) => call('POST', path, body),
+    patch: (path, body) => call('PATCH', path, body),
+    del: (path) => call('DELETE', path)
+  }
+}
+
+createApp({
+  setup() {
+    const error = ref('')
+    const onError = (e) => { error.value = e.message }
+    const q = ref('')
+    const name = ref('')
+    const people = ref([])
+    const events = ref([])
+    const chosen = ref(0)
+    let filter = {}
+    const { photos, total, loading, reload, more } = usePhotoPages(host, () => filter, { size: 60, onError })
+    const { person, similar, load, save, absorb } = usePerson(host, () => chosen.value)
+
+    async function lists() {
+      people.value = (await host.api.get('/gallery/people', { min_faces: 2 })).items
+      events.value = (await host.api.get('/gallery/events')).items
+    }
+    function show(f) { error.value = ''; person.value = null; filter = f; reload(true) }
+    const attempt = (job) => async (...a) => { try { await job(...a); await lists() } catch (e) { onError(e) } }
+    const open = attempt(async (p) => { show({ person_id: p.id }); chosen.value = p.id; await load(true); name.value = person.value.name })
+    const rename = attempt(() => save({ name: name.value }))
+    const join = attempt(async (s) => { await absorb(s.id); reload(true) })
+    attempt(() => show({}))()
+    return { error, q, name, people, events, photos, total, loading, more, person, similar, show, open, rename, join }
+  }
+}).mount('#app')
+</script>
+</body>
+</html>
