@@ -24,6 +24,8 @@ class Library:
     model: Any = None
     # 站点有没有账号可以和人物对应。写 True 时 Host 要有 people 能力，本人能看自己的人脸数据、选择不参与
     accounts: bool = False
+    # 本人能不能选择不参与。写 False 就没有这个入口，以前选过的照样算数。这样的站点要事先跟每个人说清楚会认脸
+    may_opt_out: bool = True
 
     # ---------------- 哪些照片 ----------------
 

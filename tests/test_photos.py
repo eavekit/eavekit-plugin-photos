@@ -259,3 +259,17 @@ def test_recognizer_without_models(tmp_path):
     r = Recognizer(tmp_path)
     for kind in TASKS:
         assert r.missing(kind) == "" or "eavekit-photos[local]" in r.missing(kind)
+
+
+def test_a_site_may_close_the_way_out(tmp_path):
+    class Everyone(Accounts):
+        may_opt_out = False
+        out = {2}
+
+    s = Setup(tmp_path, Everyone())
+    assert s.get("/gallery/me", 2).json() == {"opt_out": True, "may_opt_out": False, "people": []}
+    assert s.post("/gallery/me/opt-out", {"on": False}, 2).status_code == 404
+    a = s.add(taken_at=T0)
+    s.save("faces", a, {"faces": [face(1)]})
+    pid = s.get("/gallery/people").json()["items"][0]["id"]
+    assert s.http.patch(f"/gallery/people/{pid}", json={"user_id": 2}, headers={"X-User": "1"}).status_code == 409  # 以前选过的照样算数

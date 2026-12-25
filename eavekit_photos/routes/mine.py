@@ -20,7 +20,7 @@ def add(api: APIRouter, plugin: Any) -> None:
 
     @api.get("/me")
     def my_faces(user: Any = host.user(), db: Session = host.db()):
-        return {"opt_out": lib.opted_out(db, user.id),
+        return {"opt_out": lib.opted_out(db, user.id), "may_opt_out": lib.may_opt_out,
                 "people": [{"id": p.id, "name": p.name, "face_count": p.face_count, "photo_count": p.photo_count, "hidden": p.hidden}
                            for p in db.scalars(select(GalleryPerson).where(GalleryPerson.user_id == user.id))]}
 
@@ -35,6 +35,9 @@ def add(api: APIRouter, plugin: Any) -> None:
         host.audit(db, user, "gallery.self_unbind", p.name or f"#{p.id}", request=request)
         db.commit()
         return {"ok": True}
+
+    if not lib.may_opt_out:
+        return
 
     @api.post("/me/opt-out")
     def set_opt_out(body: OptIn, request: Request, user: Any = host.user(), db: Session = host.db()):
