@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..album import CN
 from ..models import GalleryEvent, GalleryPhoto, GalleryPlace
-from ._common import MergeIn, get_or_404
+from ._common import MergeIn
 
 
 class EventIn(BaseModel):
@@ -31,29 +31,29 @@ def add(api: APIRouter, plugin: Any) -> None:
     host, lib, album, views = plugin.kit.host, plugin.library, plugin.album, plugin.views
 
     @api.get("/events")
-    def events(user: Any = host.user("gallery:view"), db: Session = host.db(), q: str = "", place_id: int | None = None, year: int | None = None,
+    def events(user: Any = host.user("gallery:view"), db: Session = host.db(), q: str = "", place_id: int | None = None, year: int | None = Query(None, ge=1900, le=2200),
                page: int = Query(1, ge=1), page_size: int = Query(40, ge=1, le=200)):
-        stmt = select(GalleryEvent).where(GalleryEvent.photo_count > 0)
-        if q.strip():  # 标题和说明，支持拼音和缩写
-            ids = match.match_ids(db, select(GalleryEvent.id, GalleryEvent.title, GalleryEvent.description), q)
-            stmt = stmt.where(GalleryEvent.id.in_(ids or [-1]))
-        if place_id is not None:
-            stmt = stmt.where(GalleryEvent.place_id == place_id)
+        seen = views.seen(db, user)
+        stmt = select(GalleryEvent).where(GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
         if year is not None:
             stmt = stmt.where(GalleryEvent.start_at >= datetime(year, 1, 1, tzinfo=CN),
                               GalleryEvent.start_at < datetime(year + 1, 1, 1, tzinfo=CN))
-        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(GalleryEvent.start_at.desc().nulls_last(), GalleryEvent.id.desc())
-                          .offset((page - 1) * page_size).limit(page_size)).all()
-        places = {p.id: p for p in db.scalars(select(GalleryPlace).where(
-            GalleryPlace.id.in_([e.place_id for e in rows if e.place_id] or [-1])))}
-        covers = views.shown_covers(db, user, rows)
-        return {"total": total, "page": page, "page_size": page_size, "items": [views.event(e, places.get(e.place_id), covers=covers) for e in rows]}
+        stmt = stmt.order_by(GalleryEvent.start_at.desc().nulls_last(), GalleryEvent.id.desc())
+        if q.strip() or place_id is not None:  # 按这个人看到的样子来找，不然能试出看不到的照片里有什么
+            got = views.events(db, user, list(db.scalars(stmt)))
+            if place_id is not None:
+                got = [e for e in got if e["place_id"] == place_id]
+            if q.strip():  # 标题和说明，支持拼音和缩写
+                found = {e["id"] for e in match.rank(got, q, lambda e: match.keys(e["title"], e["description"]))}
+                got = [e for e in got if e["id"] in found]
+            return {"total": len(got), "page": page, "page_size": page_size, "items": got[(page - 1) * page_size: page * page_size]}
+        total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+        rows = list(db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)))
+        return {"total": total, "page": page, "page_size": page_size, "items": views.events(db, user, rows)}
 
     @api.get("/events/{event_id}")
     def event(event_id: int, user: Any = host.user("gallery:view"), db: Session = host.db()):
-        e = get_or_404(db, GalleryEvent, event_id, "事件")
-        out = views.event(e, db.get(GalleryPlace, e.place_id) if e.place_id else None, covers=views.shown_covers(db, user, [e]))
+        out = views.event(db, user, views.open(db, user, GalleryEvent, event_id, "事件"))
         if host.can(user, "gallery:people"):
             out["people"] = views.people_in(db, user, GalleryPhoto.event_id == event_id)
         return out
@@ -62,6 +62,8 @@ def add(api: APIRouter, plugin: Any) -> None:
     def create_event(body: EventIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         """手动建事件，可以顺便把选中的照片放进去。"""
         views.check_files(db, user, body.file_ids)
+        if body.place_id is not None:
+            views.open(db, user, GalleryPlace, body.place_id, "地点")
         title = (body.title or "").strip()
         e = GalleryEvent(title=title, auto_title=not title, description=body.description or "", place_id=body.place_id,
                          project_id=body.project_id, photo_count=0, created_by=lib.user_label(user))
@@ -73,11 +75,11 @@ def add(api: APIRouter, plugin: Any) -> None:
             album.retitle(db, e.id, e, [])
         host.audit(db, user, "gallery.event_create", e.title)
         db.commit()
-        return views.event(e, covers=views.shown_covers(db, user, [e]))
+        return views.event(db, user, e)
 
     @api.patch("/events/{event_id}")
     def update_event(event_id: int, body: EventIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
-        e = get_or_404(db, GalleryEvent, event_id, "事件")
+        e = views.open(db, user, GalleryEvent, event_id, "事件")
         data = body.model_dump(exclude_unset=True, exclude={"file_ids"})
         if "title" in data:
             t = (data["title"] or "").strip()
@@ -86,7 +88,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             e.description = data["description"] or ""
         if "place_id" in data:
             if data["place_id"] is not None:
-                get_or_404(db, GalleryPlace, data["place_id"], "地点")
+                views.open(db, user, GalleryPlace, data["place_id"], "地点")
             e.place_id = data["place_id"]
         if "project_id" in data:
             e.project_id = data["project_id"]
@@ -97,28 +99,28 @@ def add(api: APIRouter, plugin: Any) -> None:
         album.refresh_labels(db, files)
         host.audit(db, user, "gallery.event", e.title)
         db.commit()
-        return views.event(e, covers=views.shown_covers(db, user, [e]))
+        return views.event(db, user, e)
 
     @api.post("/events/{event_id}/photos")
     def event_photos(event_id: int, body: PhotosIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
-        get_or_404(db, GalleryEvent, event_id, "事件")
+        views.open(db, user, GalleryEvent, event_id, "事件")
         views.check_files(db, user, body.add)
         if body.add:
             album.move_photos(db, body.add, event_id)
         if body.remove:
             mine = [fid for (fid,) in db.execute(select(GalleryPhoto.file_id).where(
-                GalleryPhoto.event_id == event_id, GalleryPhoto.file_id.in_(body.remove)))]
+                GalleryPhoto.event_id == event_id, GalleryPhoto.file_id.in_(body.remove), GalleryPhoto.file_id.in_(views.seen(db, user))))]
             album.move_photos(db, mine, None)
         db.commit()
         e = db.get(GalleryEvent, event_id)
-        return views.event(e, covers=views.shown_covers(db, user, [e])) if e else {"deleted": True}
+        return views.event(db, user, e) if e else {"deleted": True}
 
     @api.post("/events/{event_id}/merge")
     def merge_event(event_id: int, body: MergeIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         if event_id == body.into:
             raise HTTPException(400, "不能合并到自己")
-        src = get_or_404(db, GalleryEvent, event_id, "事件")
-        dst = get_or_404(db, GalleryEvent, body.into, "目标事件")
+        src = views.open(db, user, GalleryEvent, event_id, "事件", whole=True)
+        dst = views.open(db, user, GalleryEvent, body.into, "目标事件")
         files = [fid for (fid,) in db.execute(select(GalleryPhoto.file_id).where(GalleryPhoto.event_id == event_id))]
         for row in db.scalars(select(GalleryPhoto).where(GalleryPhoto.event_id == event_id)):
             row.event_id, row.event_manual = dst.id, True
@@ -130,12 +132,12 @@ def add(api: APIRouter, plugin: Any) -> None:
         album.refresh_labels(db, files)
         host.audit(db, user, "gallery.event_merge", dst.title, f"#{event_id} → #{dst.id}")
         db.commit()
-        return views.event(dst, covers=views.shown_covers(db, user, [dst]))
+        return views.event(db, user, dst)
 
     @api.delete("/events/{event_id}", status_code=204)
     def delete_event(event_id: int, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         """解散事件：照片还在，只是不再属于任何事件（也不会再被自动归回来）。"""
-        e = get_or_404(db, GalleryEvent, event_id, "事件")
+        e = views.open(db, user, GalleryEvent, event_id, "事件", whole=True)
         files = [fid for (fid,) in db.execute(select(GalleryPhoto.file_id).where(GalleryPhoto.event_id == event_id))]
         for row in db.scalars(select(GalleryPhoto).where(GalleryPhoto.event_id == event_id)):
             row.event_id, row.event_manual = None, True

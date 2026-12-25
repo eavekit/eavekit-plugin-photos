@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
-from ._common import get_or_404
 
 
 class PhotosPlaceIn(BaseModel):
@@ -45,7 +44,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         stmt = stmt.order_by(None).order_by(m.taken_at.desc().nulls_last(), m.id.desc())
         total = db.scalar(select(func.count()).select_from(stmt.order_by(None).with_only_columns(m.id).subquery())) or 0
         rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
-        return {"total": total, "page": page, "page_size": page_size, "items": [views.photo(i, r) for i, r in rows]}
+        return {"total": total, "page": page, "page_size": page_size, "items": [views.photo(i, r, user) for i, r in rows]}
 
     @api.get("/photos/{file_id}")
     def photo(file_id: int, user: Any = host.user("gallery:view"), db: Session = host.db()):
@@ -54,22 +53,22 @@ def add(api: APIRouter, plugin: Any) -> None:
         if item is None:
             raise HTTPException(404, "照片不存在")
         row = db.get(GalleryPhoto, file_id)
-        out = views.photo(item, row)
+        out = views.photo(item, row, user)
         out["scene"] = row.scene if row else []
         out["faces_done"] = bool(row and row.faces_at)
         out["scene_done"] = bool(row and row.scene_at)
         if row and row.event_id:
             ev = db.get(GalleryEvent, row.event_id)
-            out["event"] = {"id": ev.id, "title": ev.title} if ev else None
+            out["event"] = {k: v for k, v in views.event(db, user, ev).items() if k in ("id", "title")} if ev else None
         if row and row.place_id:
             pl = db.get(GalleryPlace, row.place_id)
-            out["place"] = views.place(pl) if pl else None
+            out["place"] = views.place(db, user, pl) if pl else None
         if host.can(user, "gallery:people"):
             faces = db.scalars(select(GalleryFace).where(GalleryFace.file_id == file_id).order_by(GalleryFace.id)).all()
             names = {p.id: p for p in db.scalars(select(GalleryPerson).where(
                 GalleryPerson.id.in_([f.person_id for f in faces if f.person_id] or [-1])))}
-            shown = views.shown_faces(db, user, names.values())
-            out["faces"] = [{**views.face(f), "person": views.person(names[f.person_id], faces=shown) if f.person_id in names else None}
+            who = {d["id"]: d for d in views.people(db, user, list(names.values()))}
+            out["faces"] = [{**views.face(f), "person": who.get(f.person_id)}
                             for f in faces]
         return out
 
@@ -78,7 +77,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         """手动指定照片的地点，没有 GPS 的照片也可以。place_id 为空 = 清掉。"""
         views.check_files(db, user, body.file_ids)
         if body.place_id is not None:
-            get_or_404(db, GalleryPlace, body.place_id, "地点")
+            views.open(db, user, GalleryPlace, body.place_id, "地点")
         touched = {body.place_id}
         for fid in body.file_ids:
             row = album.row(db, fid)

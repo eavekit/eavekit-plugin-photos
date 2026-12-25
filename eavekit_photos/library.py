@@ -69,6 +69,10 @@ class Library:
         """纬度和经度。没有就不自动归地点。"""
         return None
 
+    def shows_gps(self, user: Any) -> bool:
+        """拍摄位置和地点的坐标给不给这个人看。"""
+        return True
+
     def face_folder(self, item: Any) -> str | None:
         """人脸小图放在哪个子目录，相对放小图的目录。返回 None 就不存小图。"""
         return str(item.id)

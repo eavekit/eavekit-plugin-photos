@@ -232,7 +232,7 @@ def test_hidden_photo_does_not_leak(s):
     s.tick()
     ev = s.get("/gallery/events").json()["items"][0]
     assert ev["cover"] == {"id": a}
-    assert s.get(f"/gallery/events/{ev['id']}", 2).json()["cover"] is None
+    assert s.get(f"/gallery/events/{ev['id']}", 2).json()["cover"] == {"id": 2}  # 换成看得到的那张
     assert s.get("/gallery/photos", 2).json()["total"] == 1 and s.get(f"/gallery/photos/{a}", 2).status_code == 404
 
 

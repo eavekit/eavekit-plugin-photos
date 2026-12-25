@@ -49,6 +49,7 @@ kit = Kit(Site(), [photos])
 | `alive` | 表里的照片都算还在。有回收站的站点要写 |
 | `show`、`cover` | 只给编号和拍摄时间，图片地址由页面自己拼 |
 | `gps` | 不自动归地点 |
+| `shows_gps` | 坐标给所有能看图集的人 |
 | `search` | 在人名、地点、事件、场景里找，支持拼音 |
 | `labels_changed` | 不做事。想在站点自己的检索里搜到照片，在这里存标签 |
 | `save_text` | 识别出的文字丢掉 |
@@ -92,7 +93,8 @@ kit = Kit(Site(), [photos])
    ```python
    look = Recognizer("models")
    for pic in photos.todo(db, "faces"):
-       photos.save(db, "faces", pic, look.run("faces", 照片路径))   # 网盘的照片：kit.service("files.photos").path(db, pic)
+       of = pic.sha256                       # 没有这一列的不用给
+       photos.save(db, "faces", pic, look.run("faces", 照片路径), of)   # 网盘的照片：kit.service("files.photos").path(db, pic)
        db.commit()
    ```
 
@@ -130,7 +132,9 @@ kit = Kit(Site(), [photos])
 | `gallery:edit` | 整理：改名、合并、移动、解散 | 整理照片的人 |
 | `gallery:people` | 看人物和人脸。没有它看不到人名，也不能按人找 | 普通成员，不给访客 |
 
-看得到哪些照片另由 `Library.visible` 决定，权限点管不到。
+看得到哪些照片另由 `Library.visible` 决定，权限点管不到。事件、地点和人物也跟着它：里面没有看得到的照片就当不存在；有一部分看不到的，时间、地点、张数和自动标题只按看得到的算，也不能整个解散或合并。人写的标题和说明，看得到这次事件的人都能看，别把不该说的写进去。
+
+拍摄位置和地点的坐标由 `Library.shows_gps` 决定，用网盘的只给有 `files:download` 的人。
 
 ## 接口
 
@@ -215,6 +219,19 @@ kit = Kit(Site(), [photos])
 - 照片到几万张以上时，归人的速度没测过。
 
 ## 升级记录
+
+### 0.1.1
+
+照审查改：
+
+- 看不到的照片，不再从事件、地点、人物和搜索里露出日期、地点、场景和人名。编辑也动不了它们。
+- 拍摄位置和地点的坐标，只给有 `files:download` 的人。自己写了 `Library` 的站点用 `shows_gps` 定。
+- SQLite 新建的库，人脸编号不再重用，旧的头像地址打不开别的脸。以前建的库不变，要重建表才有。
+- 地点的纬度和经度要一起写。以前只写了一个的，不再让网盘的文件处理卡住。
+- 照片换成另一张，事件里靠它来的地点和标题一起更新。`save` 能带上识别时的 `sha256`，换过内容的旧结果不收。
+- 自动拼的事件标题不再进网盘和图集的搜索，免得带出别的照片的场景；人写的标题和说明照旧。
+
+没有升级步骤，能直接退回 0.1.0。直接调用 `views.event`、`views.place`、`views.person` 的站点，参数变了，看 `eavekit_photos/views.py`。
 
 ### 0.1.0
 

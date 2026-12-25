@@ -24,6 +24,7 @@ class GalleryPerson(Base):
     """一个人物 = 一组被认为是同一个人的脸。没起名字的是自动分出来的组。"""
 
     __tablename__ = "gallery_people"
+    __table_args__ = {"sqlite_autoincrement": True}  # 编号不重用，见 GalleryFace
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), default="", index=True)
@@ -43,6 +44,8 @@ class GalleryPerson(Base):
 
 class GalleryFace(Base):
     __tablename__ = "gallery_faces"
+    # 编号不重用：不然删掉一张脸以后，旧的头像地址能打开后来的
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(BigId, primary_key=True)
     file_id: Mapped[int] = mapped_column(BigInteger, index=True)
@@ -67,6 +70,7 @@ class GalleryPlace(Base):
     """地点：按照片的 GPS 自动聚出来（半径 radius_m 内算同一处），名字由人来起。"""
 
     __tablename__ = "gallery_places"
+    __table_args__ = {"sqlite_autoincrement": True}  # 编号不重用，见 GalleryFace
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), default="", index=True)
@@ -82,6 +86,7 @@ class GalleryEvent(Base):
     """事件：按拍摄时间自动分组（相隔不超过几个小时的照片算一次活动），也可以手动建、合并、改名。"""
 
     __tablename__ = "gallery_events"
+    __table_args__ = {"sqlite_autoincrement": True}  # 编号不重用，见 GalleryFace
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(200), default="")

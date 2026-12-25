@@ -6,24 +6,23 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import GalleryEvent, GalleryPerson, GalleryPhoto, GalleryPlace
+from ..models import GalleryPerson, GalleryPhoto
 
 
 def add(api: APIRouter, plugin: Any) -> None:
-    host, lib = plugin.kit.host, plugin.library
+    host, lib, views = plugin.kit.host, plugin.library, plugin.views
 
     @api.get("/summary")
     def summary(user: Any = host.user("gallery:view"), db: Session = host.db()):
-        m = lib.model
-        photos = db.scalar(lib.visible(db, user, select(func.count()).select_from(GalleryPhoto)
-                                       .join(m, m.id == GalleryPhoto.file_id))) or 0
+        mine = GalleryPhoto.file_id.in_(views.seen(db, user))
+        photos = db.scalar(select(func.count()).select_from(GalleryPhoto).where(mine)) or 0
         out = {"photos": photos, "queue": lib.queue_state(db),
-               "events": db.scalar(select(func.count()).select_from(GalleryEvent)) or 0,
-               "places": db.scalar(select(func.count()).select_from(GalleryPlace)) or 0,
+               "events": db.scalar(select(func.count(func.distinct(GalleryPhoto.event_id))).where(mine)) or 0,
+               "places": db.scalar(select(func.count(func.distinct(GalleryPhoto.place_id))).where(mine)) or 0,
                "settings": {"faces": host.setting("gallery_faces"), "scene": host.setting("gallery_scene")}}
         if host.can(user, "gallery:people"):
-            out["people"] = db.scalar(select(func.count()).select_from(GalleryPerson)
-                                      .where(GalleryPerson.name != "", GalleryPerson.hidden.is_(False))) or 0
-            out["people_unnamed"] = db.scalar(select(func.count()).select_from(GalleryPerson)
-                                              .where(GalleryPerson.name == "", GalleryPerson.face_count >= 2)) or 0
+            n = views.person_counts(db, user)
+            people = select(func.count()).select_from(GalleryPerson).join(n, n.c.id == GalleryPerson.id)
+            out["people"] = db.scalar(people.where(GalleryPerson.name != "", GalleryPerson.hidden.is_(False))) or 0
+            out["people_unnamed"] = db.scalar(people.where(GalleryPerson.name == "", n.c.faces >= 2)) or 0
         return out

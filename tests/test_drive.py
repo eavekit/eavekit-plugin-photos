@@ -1,6 +1,7 @@
 """和真的网盘装在一起，照片就是网盘里的图片，站点一行代码不用写。"""
 
 import io
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from eavekit import Kit, KitError, testing
@@ -11,11 +12,11 @@ from PIL import Image
 from sqlalchemy import func, select
 from test_photos import face
 
-from eavekit_photos import GalleryFace, GalleryPhoto, PhotosPlugin
+from eavekit_photos import GalleryFace, GalleryPhoto, GalleryPlace, PhotosPlugin
 from eavekit_photos.sign import Signer
 
 PLAIN = "files:view files:upload files:delete gallery:view"
-BOSS = f"{PLAIN} files:edit files:restricted files:purge gallery:edit gallery:people"
+BOSS = f"{PLAIN} files:download files:edit files:restricted files:purge gallery:edit gallery:people"
 
 
 @pytest.fixture
@@ -84,6 +85,7 @@ def test_trash_and_purge(lab):
 
 
 def test_what_was_there_before(lab):
+    rt.queue.stop()  # 不和后台线程抢，它处理完也会登记
     me = lab.client(BOSS)
     a = up(me, "早就有的.png")
     with lab.site.session() as db:
@@ -137,3 +139,128 @@ def test_another_picture_in_its_place(lab):
     assert me.post(f"/files/{a}/versions", files={"file": ("二.png", out.getvalue())}).status_code == 201
     run(lab)
     assert seen(me, q="太湖") == seen(me, q="湖泊") == seen(me, place_id=place) == set() and seen(me) == {a}
+
+
+PEOPLE = f"{PLAIN} gallery:people"
+NOON = datetime(2026, 7, 12, 4, tzinfo=UTC)
+
+
+@pytest.fixture
+def mixed(lab):
+    """同一天三张：公开的一张在太湖，受限的两张在「秘密医院」。只看受限的那次事件另有一天。"""
+    rt.queue.stop()
+    boss, ann = lab.client(BOSS), lab.client(PLAIN, 2)
+    secret = boss.post("/files/folders", json={"name": "内部", "restricted": True}).json()["id"]
+    ids = [up(ann, "公开.png"), up(boss, "受限.png", "red", folder_id=secret), up(boss, "另一天.png", "blue", folder_id=secret)]
+    rt.queue.run_pending()
+    with lab.site.session() as db:
+        for i, (fid, day, gps, scene) in enumerate(zip(ids, (0, 0, 9), ([31.2, 120.1], [39.9, 116.4], [39.9, 116.4]), ("湖泊", "手术室", "手术室"), strict=True)):
+            item = db.get(FileItem, fid)
+            item.taken_at, item.meta = NOON + timedelta(days=day, minutes=i), {**item.meta, "gps": gps}
+            lab.photos.album.added(db, item)
+            lab.photos.save(db, "faces", item, {"faces": [face(1 if i == 0 else 2, i)]})
+            for _ in range(1 + 2 * (i > 0)):
+                lab.photos.save(db, "scene", item, {"tags": [{"label": scene, "score": 0.7}]})
+        db.commit()
+        lab.photos.tick(db)
+    for p, name in ((x, "秘密医院" if x["lat"] > 35 else "太湖") for x in boss.get("/gallery/places").json()["items"]):
+        assert boss.patch(f"/gallery/places/{p['id']}", json={"name": name}).status_code == 200
+    who = {p["id"]: seen(boss, person_id=p["id"]) for p in boss.get("/gallery/people").json()["items"]}
+    for pid, photos in who.items():
+        assert boss.patch(f"/gallery/people/{pid}", json={"name": "张三" if ids[0] in photos else "李四"}).status_code == 200
+    lab.ids = ids
+    return lab
+
+
+def test_nothing_of_the_unseen_photos_shows(mixed):
+    boss, ids = mixed.client(BOSS), mixed.ids
+    events = {e["photo_count"]: e for e in boss.get("/gallery/events").json()["items"]}
+    places = {p["name"]: p["id"] for p in boss.get("/gallery/places").json()["items"]}
+    people = {p["name"]: p["id"] for p in boss.get("/gallery/people").json()["items"]}
+    assert set(places) == {"太湖", "秘密医院"} and set(people) == {"张三", "李四"} and sorted(events) == [1, 2]
+    for who in (mixed.client(PLAIN, 2), mixed.client(PEOPLE, 3)):
+        paths = ["events", f"events/{events[2]['id']}", f"events/{events[2]['id']}/related", "places", f"places/{places['太湖']}", "summary", "photos",
+                 f"photos/{ids[0]}", "people", f"people/{people['张三']}", f"people/{people['张三']}/related", f"people/{people['张三']}/similar",
+                 "events?q=手术室", "events?q=秘密医院", f"events?place_id={places['秘密医院']}", "places?q=秘密", "photos?q=手术室", "photos?q=秘密医院"]
+        said = {p: who.get(f"/gallery/{p}").text for p in paths}
+        for path, text in said.items():
+            assert not [w for w in ("秘密医院", "手术室", "李四", "39.9", "116.4", "7月21日") if w in text and w not in path], path
+        for p in paths[-6:]:
+            assert who.get(f"/gallery/{p}").json()["items"] == [], p
+        [e] = who.get("/gallery/events").json()["items"]
+        assert (e["photo_count"], e["place"], e["cover"]["id"]) == (1, "太湖", ids[0]) and "湖泊" in e["title"]
+        assert who.get("/gallery/summary").json()["events"] == who.get("/gallery/summary").json()["places"] == 1
+        for p in (f"events/{events[1]['id']}", f"events/{events[1]['id']}/related", f"places/{places['秘密医院']}"):
+            assert who.get(f"/gallery/{p}").status_code == 404
+        # 网盘自己的搜索也不会因为同一次事件带出来
+        assert who.get("/files", params={"q": "手术室"}).json()["items"] == []
+    assert mixed.client(PEOPLE, 3).get(f"/gallery/people/{people['李四']}").status_code == 404
+    assert [p["name"] for p in mixed.client(PEOPLE, 3).get(f"/gallery/events/{events[2]['id']}").json()["people"]] == ["张三"]
+
+
+def test_editing_leaves_the_unseen_alone(mixed):
+    boss, ed, ids = mixed.client(BOSS), mixed.client(f"{PEOPLE} gallery:edit", 3), mixed.ids
+    events = {e["photo_count"]: e["id"] for e in boss.get("/gallery/events").json()["items"]}
+    place = next(p["id"] for p in boss.get("/gallery/places").json()["items"] if p["name"] == "秘密医院")
+    assert ed.post(f"/gallery/events/{events[2]}/photos", json={"remove": [ids[1]]}).status_code == 200
+    assert boss.get(f"/gallery/events/{events[2]}").json()["photo_count"] == 2
+    assert ed.delete(f"/gallery/events/{events[2]}").status_code == 403 and ed.delete(f"/gallery/events/{events[1]}").status_code == 404
+    assert ed.patch(f"/gallery/places/{place}", json={"name": "x"}).status_code == 404
+    assert ed.post("/gallery/events", json={"title": "新的", "place_id": place}).status_code == 404
+    assert ed.post("/gallery/events", json={"title": "新的", "place_id": 999}).status_code == 404
+    assert boss.delete(f"/gallery/events/{events[2]}").status_code == 204
+
+
+def test_where_it_was_taken_needs_download(mixed):
+    look, load = mixed.client(PLAIN, 2), mixed.client(f"{PLAIN} files:download", 2)
+    for me, shown in ((look, False), (load, True)):
+        photo, place = me.get(f"/gallery/photos/{mixed.ids[0]}").json(), me.get("/gallery/places").json()["items"][0]
+        assert ("gps" in photo) is shown and (place["lat"] is not None) is shown and (photo["place"]["lon"] is not None) is shown
+    assert mixed.client(BOSS).patch(f"/gallery/places/{place['id']}", json={"name": ""}).status_code == 200
+    assert look.get("/gallery/places").json()["items"][0]["label"] == "未命名地点" and "31.2" in load.get("/gallery/places").json()["items"][0]["label"]
+
+
+def test_half_a_coordinate_does_not_block_the_drive(lab):
+    rt.queue.stop()
+    me = lab.client(BOSS)
+    assert me.post("/gallery/places", json={"name": "半个", "lat": 31.0}).status_code == 400
+    with lab.site.session() as db:  # 以前写进去的
+        db.add(GalleryPlace(name="半个", lat=31.0, lon=None, radius_m=500, photo_count=0))
+        db.commit()
+        a = up(me, "一.png")
+        item = db.get(FileItem, a)
+        item.meta = {"gps": [31.0, 120.0]}
+        lab.photos.album.added(db, item)
+        db.commit()
+    assert me.get(f"/gallery/photos/{a}").json()["place"]["lon"] == 120.0
+
+
+def test_face_numbers_are_not_reused(lab):
+    if lab.site.engine().dialect.name != "sqlite":
+        pytest.skip("只有 SQLite 会重用编号")
+    rt.queue.stop()
+    me = lab.client(BOSS)
+    a, b = up(me, "一.png"), up(me, "二.png", "red")
+    with lab.site.session() as db:
+        ids = []
+        for fid in (a, b):
+            lab.photos.save(db, "faces", db.get(FileItem, fid), {"faces": [face(1)]})
+            ids.append(db.scalar(select(func.max(GalleryFace.id))))
+            lab.photos.album.forget(db, fid)
+            db.commit()
+        assert ids[1] > ids[0]
+
+
+def test_a_late_result_for_the_old_picture_is_refused(mixed):
+    me, a = mixed.client(BOSS), mixed.ids[0]
+    with mixed.site.session() as db:
+        old = db.get(FileItem, a).sha256
+    out = io.BytesIO()
+    Image.new("RGB", (9, 9), "pink").save(out, "PNG")
+    assert me.post(f"/files/{a}/versions", files={"file": ("新.png", out.getvalue())}).status_code == 201
+    with mixed.site.session() as db:
+        item = db.get(FileItem, a)
+        assert mixed.photos.save(db, "faces", item, {"faces": [face(1)]}, old) is False
+        assert mixed.photos.save(db, "faces", item, {"faces": []}, item.sha256) is True
+        db.commit()
+    assert "太湖" not in str(me.get(f"/gallery/photos/{a}").json())

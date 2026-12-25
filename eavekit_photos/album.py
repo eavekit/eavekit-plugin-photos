@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from eavekit.words import match
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from . import faces, scenes
@@ -47,12 +47,13 @@ def valid_gps(g: Any) -> tuple[float, float] | None:
     return lat, lon
 
 
-def place_label(p: GalleryPlace | None) -> str:
+def place_label(p: GalleryPlace | None, gps: bool = True) -> str:
+    """gps 为假时不带坐标。"""
     if p is None:
         return ""
     if p.name:
         return p.name
-    if p.lat is not None:
+    if gps and p.lat is not None and p.lon is not None:
         return f"未命名地点（{p.lat:.3f}, {p.lon:.3f}）"
     return "未命名地点"
 
@@ -72,8 +73,30 @@ def date_span(start: datetime | None, end: datetime | None) -> str:
     return f"{s}–{b.day}日"
 
 
+def span(times: Iterable[datetime | None]) -> tuple[datetime | None, datetime | None]:
+    got = [aware(t) for t in times if t is not None]
+    return (min(got), max(got)) if got else (None, None)
+
+
+def common_place(photos: Iterable[GalleryPhoto]) -> int | None:
+    """这些照片里最多的那个地点。"""
+    places = Counter(p.place_id for p in photos if p.place_id)
+    return places.most_common(1)[0][0] if places else None
+
+
+def auto_title(start: datetime | None, end: datetime | None, place: GalleryPlace | None, photos: Iterable[GalleryPhoto]) -> str:
+    """日期、地点和最多的场景。"""
+    parts = [date_span(start, end), place.name if place is not None else ""]
+    tags = Counter(t["label"] for p in photos for t in (p.scene or [])[:2] if t.get("label") not in ("室内", "户外"))
+    if tags:
+        parts.append(tags.most_common(1)[0][0])
+    return " · ".join(x for x in parts if x) or "未命名事件"
+
+
 def labels(db: Session, file_id: int) -> dict[str, Any]:
-    """一张照片的标签：人物名（隐藏的不算）、地点名、事件标题、场景。"""
+    """一张照片的标签：人物名（隐藏的不算）、地点名、事件标题、场景。
+
+    自动拼的标题不算：里面有同一次别的照片的地点和场景，那些照片这个人不一定看得到。"""
     names = [n for (n,) in db.execute(
         select(GalleryPerson.name).join(GalleryFace, GalleryFace.person_id == GalleryPerson.id)
         .where(GalleryFace.file_id == file_id, GalleryPerson.hidden.is_(False), GalleryPerson.name != "")
@@ -89,7 +112,7 @@ def labels(db: Session, file_id: int) -> dict[str, Any]:
                 out["place"] = place.name
         if row.event_id:
             ev = db.get(GalleryEvent, row.event_id)
-            if ev is not None and ev.title:
+            if ev is not None and ev.title and not ev.auto_title:
                 out["event"] = ev.title
             if ev is not None and ev.description:
                 out["event_note"] = ev.description[:500]
@@ -107,7 +130,7 @@ def find(db: Session, lib: Library, word: str, people: bool) -> list[int]:
             out.update(db.scalars(select(GalleryPhoto.file_id).where(column.in_(ids))))
 
     add(GalleryPhoto.place_id, match.match_ids(db, select(GalleryPlace.id, GalleryPlace.name).where(GalleryPlace.name != ""), word))
-    add(GalleryPhoto.event_id, match.match_ids(db, select(GalleryEvent.id, GalleryEvent.title, GalleryEvent.description), word))
+    add(GalleryPhoto.event_id, match.match_ids(db, select(GalleryEvent.id, case((GalleryEvent.auto_title, ""), else_=GalleryEvent.title), GalleryEvent.description), word))
     if people and (ids := lib.find_people(db, word)):
         out.update(db.scalars(select(GalleryFace.file_id).where(GalleryFace.person_id.in_(ids))))
     out.update(fid for fid, tags in db.execute(select(GalleryPhoto.file_id, GalleryPhoto.scene).where(GalleryPhoto.scene_at.is_not(None)))
@@ -159,9 +182,15 @@ class Album:
             row.place_id = None
             db.flush()
             self.recount_place(db, place)
+            ev = db.get(GalleryEvent, row.event_id) if row.event_id else None
+            left = select(GalleryPhoto.file_id).where(GalleryPhoto.event_id == row.event_id, GalleryPhoto.place_id == place).limit(1)
+            if ev is not None and ev.place_id == place and db.scalar(left) is None:  # 这次活动的地点是靠这张照片来的
+                ev.place_id = None
         db.flush()
         for pid in touched:
             faces.refresh_person(db, pid)
+        if row.event_id:
+            self.refresh_event(db, row.event_id)  # 标题里可能还有旧的地点和场景
         self.refresh_labels(db, [item.id])
 
     def forget(self, db: Session, file_id: int) -> None:
@@ -242,7 +271,7 @@ class Album:
             return
         radius = self.setting("place_radius_m")
         best, best_d = None, None
-        for p in db.scalars(select(GalleryPlace).where(GalleryPlace.lat.is_not(None))):
+        for p in db.scalars(select(GalleryPlace).where(GalleryPlace.lat.is_not(None), GalleryPlace.lon.is_not(None))):
             d = distance_m(gps[0], gps[1], p.lat, p.lon)
             if d <= (p.radius_m or radius) and (best_d is None or d < best_d):
                 best, best_d = p, d
@@ -310,16 +339,15 @@ class Album:
             db.execute(delete(GalleryEvent).where(GalleryEvent.id == event_id))
             return None
         ev.photo_count = len(rows)
-        times = [aware(t) for _, t in rows if t is not None]
-        if times:
-            ev.start_at, ev.end_at = min(times), max(times)
+        start, end = span(t for _, t in rows)
+        if start:
+            ev.start_at, ev.end_at = start, end
         if ev.cover_file_id not in {p.file_id for p, _ in rows}:
             # 封面：脸最多的那张，其次最早的
             best = max(rows, key=lambda r: (r[0].face_count or 0, -(r[1].timestamp() if r[1] else 0)), default=None)
             ev.cover_file_id = best[0].file_id if best else None
-        places = Counter(p.place_id for p, _ in rows if p.place_id)
-        if places:
-            ev.place_id = places.most_common(1)[0][0]
+        if place := common_place(p for p, _ in rows):
+            ev.place_id = place
         self.retitle(db, event_id, ev, [p for p, _ in rows])
         return ev
 
@@ -329,14 +357,7 @@ class Album:
             return
         if photos is None:
             photos = list(db.scalars(select(GalleryPhoto).where(GalleryPhoto.event_id == event_id)))
-        parts = [date_span(ev.start_at, ev.end_at)]
-        place = db.get(GalleryPlace, ev.place_id) if ev.place_id else None
-        if place is not None and place.name:
-            parts.append(place.name)
-        tags = Counter(t["label"] for p in photos for t in (p.scene or [])[:2] if t.get("label") not in ("室内", "户外"))
-        if tags:
-            parts.append(tags.most_common(1)[0][0])
-        title = " · ".join(x for x in parts if x) or "未命名事件"
+        title = auto_title(ev.start_at, ev.end_at, db.get(GalleryPlace, ev.place_id) if ev.place_id else None, photos)
         if title != ev.title:
             ev.title = title
             self.refresh_labels(db, [p.file_id for p in photos])

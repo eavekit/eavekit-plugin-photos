@@ -66,6 +66,10 @@ class FromDrive(Library):
         for item in db.scalars(self.images(self.alive(stmt)).order_by(m.id).limit(limit)).all():
             album.added(db, item)
 
+    def shows_gps(self, user) -> bool:
+        """和网盘一样，只给能下载原文件的人。"""
+        return self.kit.host.can(user, "files:download")
+
     def labels_changed(self, db, item, labels) -> None:
         self.files.set_labels(db, item, labels)
 

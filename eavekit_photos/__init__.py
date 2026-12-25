@@ -36,8 +36,9 @@ class PhotosPlugin(Plugin):
 
     name = "photos"
     title = "照片识别"
+    tags = ("文件", "工具")
     protocol = "0.1"
-    version = "0.1.0"
+    version = "0.1.1"
     project = "eavekit/eavekit-plugin-photos"
     depends = ("eavekit/eavekit-plugin-drive >=0.1.2",)  # 站点自己给照片的不用，见 __init__
     uses = ("vault",)
@@ -96,8 +97,12 @@ class PhotosPlugin(Plugin):
         found = scenes.parse_labels(self.kit.host.setting("scene_labels")) if kind == "scene" else []
         return {"labels": found} if found else None
 
-    def save(self, db: Session, kind: str, item: Any, res: dict[str, Any]) -> None:
-        """存识别结果，kind 是 ocr、faces 或 scene，res 的格式见 README。调用方提交。"""
+    def save(self, db: Session, kind: str, item: Any, res: dict[str, Any], sha256: str = "") -> bool:
+        """存识别结果，kind 是 ocr、faces 或 scene，res 的格式见 README。调用方提交。
+
+        sha256 是开始识别时那份内容的，照片有 sha256 这一列的都该给：识别到一半换了另一张，旧结果就不收，返回假。"""
+        if sha256 and getattr(item, "sha256", sha256) != sha256:
+            return False
         if kind == "faces":
             self.album.save_faces(db, item, res)
         elif kind == "scene":
@@ -108,6 +113,7 @@ class PhotosPlugin(Plugin):
                                                     "seconds": res.get("seconds")})
         else:
             raise ValueError(f"不认识的种类 {kind}")
+        return True
 
     def todo(self, db: Session, kind: str, limit: int = 20) -> Sequence[Any]:
         """还没做过 faces 或 scene 的照片，新的在前。没有任务队列的站点用它找活。关掉的种类是空的。"""

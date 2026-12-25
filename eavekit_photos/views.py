@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .album import AUTO, Album, place_label
+from .album import AUTO, Album, auto_title, common_place, place_label, span
 from .library import Library
 from .models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
 from .sign import Signer
@@ -28,13 +28,32 @@ class Views:
         q = select(GalleryFace.id).join(m, m.id == GalleryFace.file_id).where(GalleryFace.id.in_(ids))
         return set(db.scalars(self.lib.visible(db, user, q)))
 
-    def shown_covers(self, db: Session, user: Any, events: Iterable[GalleryEvent]) -> set[int]:
-        """事件封面里这个人看得到的那些照片。"""
-        ids = {e.cover_file_id for e in events if e.cover_file_id}
-        if not ids:
-            return set()
+    def seen(self, db: Session, user: Any) -> Any:
+        """图集里这个人看得到的照片，只选编号。事件、地点、人物都从它推，看不到的照片什么也不能露出来。"""
         m = self.lib.model
-        return set(db.scalars(self.lib.visible(db, user, select(m.id).where(m.id.in_(ids)))))
+        return self.lib.visible(db, user, select(m.id).join(GalleryPhoto, GalleryPhoto.file_id == m.id))
+
+    def unseen(self, db: Session, user: Any, column: Any, ids: Iterable[int]) -> set[int]:
+        """这些事件或地点里，还有看不到的照片的那些。column 是 GalleryPhoto.event_id 或 place_id。回收站里的不算。"""
+        m = self.lib.model
+        q = select(column).join(m, m.id == GalleryPhoto.file_id).where(column.in_(list(ids)), GalleryPhoto.file_id.not_in(self.seen(db, user)))
+        return set(db.scalars(self.lib.alive(q)))
+
+    def open(self, db: Session, user: Any, model: type, id: int, what: str, whole: bool = False) -> Any:
+        """取一个事件、地点或人物。里面没有看得到的照片就当不存在；还空着的、手工建的事件和地点可以打开。
+
+        whole 是要整个动它，例如解散、合并：里面有看不到的照片就不许。"""
+        obj = db.get(model, id)
+        if obj is None:
+            raise HTTPException(404, f"{what}不存在")
+        table = GalleryFace if model is GalleryPerson else GalleryPhoto
+        column = {GalleryPerson: GalleryFace.person_id, GalleryEvent: GalleryPhoto.event_id, GalleryPlace: GalleryPhoto.place_id}[model]
+        if db.scalar(select(table.file_id).where(column == id, table.file_id.in_(self.seen(db, user))).limit(1)) is None:
+            if db.scalar(select(table.file_id).where(column == id).limit(1)) is not None or model is GalleryPerson or getattr(obj, "created_by", "") == AUTO:
+                raise HTTPException(404, f"{what}不存在")
+        if whole and self.unseen(db, user, column, [id]):
+            raise HTTPException(403, f"这个{what}里还有你看不到的照片，不能整个改动")
+        return obj
 
     def check_files(self, db: Session, user: Any, file_ids: Iterable[int]) -> None:
         """写接口收到的照片：要存在、这个人看得到、是图片。"""
@@ -47,8 +66,11 @@ class Views:
 
     # ---------------- 长什么样 ----------------
 
-    def photo(self, item: Any, row: GalleryPhoto | None) -> dict[str, Any]:
-        return {**self.lib.show(item), "event_id": row.event_id if row else None, "place_id": row.place_id if row else None,
+    def photo(self, item: Any, row: GalleryPhoto | None, user: Any) -> dict[str, Any]:
+        out = self.lib.show(item)
+        if not self.lib.shows_gps(user):
+            out.pop("gps", None)
+        return {**out, "event_id": row.event_id if row else None, "place_id": row.place_id if row else None,
                 "face_count": row.face_count if row else 0,
                 "scene": [t["label"] for t in (row.scene or [])[:3]] if row else []}
 
@@ -60,32 +82,71 @@ class Views:
                 "size": f.size, "manual": f.manual, "similarity": f.similarity,
                 "thumb": self._thumb(f.id) if f.thumb else None}
 
-    def person(self, p: GalleryPerson, user_name: str | None = None, *, faces: set[int]) -> dict[str, Any]:
-        """faces 必须给：shown_faces 的结果，不在里面的头像不签名。"""
+    def person(self, p: GalleryPerson, user_name: str | None = None, *, faces: set[int], count: tuple[int, int]) -> dict[str, Any]:
+        """faces 是 shown_faces 的结果，不在里面的头像不签名。count 是看得到的（脸数，照片数）。"""
         cover = p.cover_face_id if p.cover_face_id and p.cover_face_id in faces else None
         return {"id": p.id, "name": p.name, "label": p.name or f"未命名 #{p.id}", "note": p.note, "user_id": p.user_id,
-                "user_name": user_name, "hidden": p.hidden, "face_count": p.face_count, "photo_count": p.photo_count,
+                "user_name": user_name, "hidden": p.hidden, "face_count": count[0], "photo_count": count[1],
                 "cover": self._thumb(cover) if cover else None}
 
-    def event(self, e: GalleryEvent, place: GalleryPlace | None = None, *, covers: set[int]) -> dict[str, Any]:
-        """covers 必须给：shown_covers 的结果，不在里面的封面不给。"""
-        cover = e.cover_file_id if e.cover_file_id and e.cover_file_id in covers else None
-        return {"id": e.id, "title": e.title or "未命名事件", "auto_title": e.auto_title, "description": e.description,
-                "start_at": e.start_at, "end_at": e.end_at, "place_id": e.place_id,
-                "place": place_label(place) if place else None, "project_id": e.project_id,
-                "photo_count": e.photo_count, "auto": e.created_by == AUTO,
-                "cover": self.lib.cover(cover) if cover else None}
+    def person_counts(self, db: Session, user: Any) -> Any:
+        """子查询：每个人物有几张脸、在几张照片里，只数看得到的。"""
+        return (select(GalleryFace.person_id.label("id"), func.count().label("faces"), func.count(func.distinct(GalleryFace.file_id)).label("photos"))
+                .where(GalleryFace.person_id.is_not(None), GalleryFace.file_id.in_(self.seen(db, user))).group_by(GalleryFace.person_id).subquery())
 
-    def place(self, p: GalleryPlace) -> dict[str, Any]:
-        return {"id": p.id, "name": p.name, "label": place_label(p), "lat": p.lat, "lon": p.lon,
-                "radius_m": p.radius_m, "note": p.note, "photo_count": p.photo_count}
+    def people(self, db: Session, user: Any, people: list[GalleryPerson], user_names: dict[int, str] | None = None) -> list[dict[str, Any]]:
+        n = self.person_counts(db, user)
+        counts = {r.id: (r.faces, r.photos) for r in db.execute(select(n).where(n.c.id.in_([p.id for p in people] or [-1])))}
+        shown = self.shown_faces(db, user, people)
+        return [self.person(p, (user_names or {}).get(p.user_id), faces=shown, count=counts.get(p.id, (0, 0))) for p in people]
+
+    def events(self, db: Session, user: Any, events: list[GalleryEvent]) -> list[dict[str, Any]]:
+        """有照片看不到的，时间、地点、封面、张数和自动标题都只按看得到的算。人写的标题和说明照给。"""
+        m, ids = self.lib.model, [e.id for e in events] or [-1]
+        rows: dict[int, list[Any]] = {}
+        for r in db.execute(select(GalleryPhoto, m.taken_at).join(m, m.id == GalleryPhoto.file_id)
+                            .where(GalleryPhoto.event_id.in_(ids), GalleryPhoto.file_id.in_(self.seen(db, user)))):
+            rows.setdefault(r[0].event_id, []).append(r)
+        partly = self.unseen(db, user, GalleryPhoto.event_id, ids)
+        wanted = {e.place_id for e in events} | {p.place_id for rs in rows.values() for p, _ in rs}
+        places = {p.id: p for p in db.scalars(select(GalleryPlace).where(GalleryPlace.id.in_([i for i in wanted if i] or [-1])))}
+        gps = self.lib.shows_gps(user)
+        out = []
+        for e in events:
+            mine = rows.get(e.id, [])
+            shot = {p.file_id for p, _ in mine}
+            start, end, place = e.start_at, e.end_at, places.get(e.place_id)
+            title, cover = e.title, e.cover_file_id if e.cover_file_id in shot else next(iter(sorted(shot)), None)
+            if e.id in partly:
+                start, end = span([t for _, t in mine])
+                place = places.get(common_place([p for p, _ in mine]))
+                if e.auto_title:
+                    title = auto_title(start, end, place, [p for p, _ in mine])
+            out.append({"id": e.id, "title": title or "未命名事件", "auto_title": e.auto_title, "description": e.description,
+                        "start_at": start, "end_at": end, "place_id": place.id if place else None,
+                        "place": place_label(place, gps) if place else None, "project_id": e.project_id,
+                        "photo_count": len(mine), "auto": e.created_by == AUTO, "cover": self.lib.cover(cover) if cover else None})
+        return out
+
+    def event(self, db: Session, user: Any, e: GalleryEvent) -> dict[str, Any]:
+        return self.events(db, user, [e])[0]
+
+    def places(self, db: Session, user: Any, places: list[GalleryPlace]) -> list[dict[str, Any]]:
+        """坐标只给看得到拍摄位置的人，张数只数看得到的。"""
+        counts = dict(db.execute(select(GalleryPhoto.place_id, func.count()).where(
+            GalleryPhoto.place_id.in_([p.id for p in places] or [-1]), GalleryPhoto.file_id.in_(self.seen(db, user))).group_by(GalleryPhoto.place_id)).all())
+        gps = self.lib.shows_gps(user)
+        return [{"id": p.id, "name": p.name, "label": place_label(p, gps), "lat": p.lat if gps else None, "lon": p.lon if gps else None,
+                 "radius_m": p.radius_m, "note": p.note, "photo_count": counts.get(p.id, 0)} for p in places]
+
+    def place(self, db: Session, user: Any, p: GalleryPlace) -> dict[str, Any]:
+        return self.places(db, user, [p])[0]
 
     def people_in(self, db: Session, user: Any, *where: Any) -> list[dict[str, Any]]:
-        """符合条件的照片里都有谁，出现多的在前。隐藏的不列。"""
+        """符合条件、看得到的照片里都有谁，出现多的在前。隐藏的不列。"""
         n = func.count(func.distinct(GalleryFace.file_id))
         rows = db.execute(select(GalleryPerson, n).join(GalleryFace, GalleryFace.person_id == GalleryPerson.id)
                           .join(GalleryPhoto, GalleryPhoto.file_id == GalleryFace.file_id)
-                          .where(GalleryPerson.hidden.is_(False), *where)
+                          .where(GalleryPerson.hidden.is_(False), GalleryFace.file_id.in_(self.seen(db, user)), *where)
                           .group_by(GalleryPerson.id).order_by(n.desc()).limit(40)).all()
-        shown = self.shown_faces(db, user, [p for p, _ in rows])
-        return [{**self.person(p, faces=shown), "photos_here": k} for p, k in rows]
+        return [{**d, "photos_here": k} for d, (_, k) in zip(self.people(db, user, [p for p, _ in rows]), rows, strict=True)]
