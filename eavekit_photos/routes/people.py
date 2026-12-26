@@ -66,7 +66,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         p = views.open(db, user, GalleryPerson, person_id, "人物")
         stmt = lib.visible(db, user, select(GalleryFace).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        order = (GalleryFace.similarity.asc().nulls_last(),) if review else (m.taken_at.desc().nulls_last(), GalleryFace.id.desc())
+        order = (GalleryFace.similarity.is_(None), GalleryFace.similarity.asc(),) if review else (m.taken_at.is_(None), m.taken_at.desc(), GalleryFace.id.desc())
         faces = db.scalars(stmt.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
         return {**views.people(db, user, [p], {p.user_id: account_name(plugin, db, p.user_id)})[0],
                 "faces_total": total, "faces": [views.face(f) for f in faces]}

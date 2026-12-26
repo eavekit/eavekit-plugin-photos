@@ -1,16 +1,16 @@
 [project]
 name = "eavekit-photos"
-version = "0.3.0+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
+version = "0.3.1+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
 description = "照片识别：认出文字、人脸和场景，按人、事件和地点归类"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["eavekit>=0.1.23,<0.2"]
+dependencies = ["eavekit>=0.1.25,<0.2"]
 
 [project.optional-dependencies]
 pinyin = ["pypinyin>=0.51"]
 # 在本机识别。有 NVIDIA 显卡可以把 onnxruntime 换成 onnxruntime-gpu
 local = ["rapidocr>=3.0", "onnxruntime>=1.18", "numpy>=1.24", "httpx>=0.27", "pymupdf>=1.24", "torch>=2.1", "transformers>=4.40", "pillow>=10"]
-dev = ["pytest>=8", "httpx>=0.27", "psycopg[binary]>=3.2", "pypinyin>=0.51", "pillow>=10"]
+dev = ["pytest>=8", "httpx>=0.27", "psycopg[binary]>=3.2", "pymysql[rsa]>=1.1", "pypinyin>=0.51", "pillow>=10"]
 
 [project.entry-points."eavekit.plugins"]
 photos = "eavekit_photos:PhotosPlugin"

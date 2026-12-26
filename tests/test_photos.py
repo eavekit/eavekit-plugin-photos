@@ -8,11 +8,11 @@ import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from eavekit import Host, Kit, Person
+from eavekit import Host, Kit, Person, fit
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import DateTime, create_engine, func, select
+from sqlalchemy import DateTime, String, Text, create_engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from eavekit_photos import GalleryFace, GalleryPerson, GalleryPhoto, Library, PhotosPlugin
@@ -28,12 +28,12 @@ class Base(DeclarativeBase):
 class Pic(Base):
     __tablename__ = "pics"
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(default="")
+    name: Mapped[str] = mapped_column(String(200), default="")
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lat: Mapped[float | None]
     lon: Mapped[float | None]
     secret: Mapped[bool] = mapped_column(default=False)
-    text: Mapped[str] = mapped_column(default="")
+    text: Mapped[str] = mapped_column(Text, default="")
 
 
 class Who:
@@ -112,7 +112,7 @@ class Site(Host):
 class Setup:
     def __init__(self, tmp_path, library=None, **settings):
         url = os.environ.get("EAVEKIT_TEST_DB") or f"sqlite:///{tmp_path}/t.db"
-        self.eng = create_engine(url)
+        self.eng = fit(create_engine(url))
         for meta in (PluginBase.metadata, Base.metadata):
             meta.drop_all(self.eng)
         Base.metadata.create_all(self.eng)

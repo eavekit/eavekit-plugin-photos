@@ -34,7 +34,7 @@ def add(api: APIRouter, plugin: Any) -> None:
                page: int = Query(1, ge=1), page_size: int = Query(40, ge=1, le=200)):
         seen = views.seen(db, user)
         stmt = select(GalleryEvent).where(GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
-        stmt = stmt.order_by(GalleryEvent.start_at.desc().nulls_last(), GalleryEvent.id.desc())
+        stmt = stmt.order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc(), GalleryEvent.id.desc())
         if q.strip() or place_id is not None or year is not None:  # 按这个人看到的样子来找，不然能试出看不到的照片里有什么
             got = views.events(db, user, list(db.scalars(stmt)))
             if year is not None:

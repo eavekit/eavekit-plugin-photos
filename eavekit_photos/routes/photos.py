@@ -41,7 +41,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             stmt = stmt.where(m.id.in_(select(GalleryFace.file_id).where(GalleryFace.person_id == person_id)))
         if q.strip():
             stmt = lib.search(db, user, stmt, q, host.can(user, "gallery:people"))
-        stmt = stmt.order_by(None).order_by(m.taken_at.desc().nulls_last(), m.id.desc())
+        stmt = stmt.order_by(None).order_by(m.taken_at.is_(None), m.taken_at.desc(), m.id.desc())
         total = db.scalar(select(func.count()).select_from(stmt.order_by(None).with_only_columns(m.id).subquery())) or 0
         rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
         return {"total": total, "page": page, "page_size": page_size, "items": [views.photo(i, r, user) for i, r in rows]}

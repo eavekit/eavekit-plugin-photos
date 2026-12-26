@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from eavekit import Kit, KitError, testing
+from eavekit import Kit, KitError, fit, testing
 from eavekit_drive import DrivePlugin
 from eavekit_drive.models import FileItem
 from eavekit_drive.ports import rt
@@ -356,7 +356,7 @@ def test_linking_and_staying_out_take_turns(lab):
     if not (url := os.environ.get("EAVEKIT_TEST_DB")):
         pytest.skip("SQLite 本来就一个个写")
     rt.queue.stop()
-    eng, album = create_engine(url), lab.photos.album
+    eng, album = fit(create_engine(url)), lab.photos.album
     with Session(eng) as db:
         db.add(GalleryPerson(id=1, name="张三"))
         db.commit()
@@ -380,7 +380,7 @@ def test_merging_waits_for_staying_out(lab):
     if not (url := os.environ.get("EAVEKIT_TEST_DB")):
         pytest.skip("SQLite 本来就一个个写")
     rt.queue.stop()
-    eng, album = create_engine(url), lab.photos.album
+    eng, album = fit(create_engine(url)), lab.photos.album
     with Session(eng) as db:
         db.add_all([GalleryPerson(id=1, name="张三", user_id=5), GalleryPerson(id=2, name="")])
         db.commit()

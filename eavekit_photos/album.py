@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from eavekit import sql
 from eavekit.words import match
 from fastapi import HTTPException
 from sqlalchemy import case, delete, func, select
@@ -271,9 +272,8 @@ class Album:
 
     @staticmethod
     def hold_account(db: Session, user_id: int) -> None:
-        """同一个账号的关联和「不参与」排队来，提交时放开。不然两边同时点，会变成不参与了却还对应着。SQLite 本来就一个个写。"""
-        if db.get_bind().dialect.name == "postgresql":
-            db.execute(select(func.pg_advisory_xact_lock(0x65617670, user_id)))
+        """同一个账号的关联和「不参与」排队来，提交时放开。不然两边同时点，会变成不参与了却还对应着。"""
+        sql.lock(db, f"photos account {user_id}")
 
     def link(self, db: Session, person: GalleryPerson, user_id: int | None) -> bool:
         """把人物对应到账号，空的是解除。这个人选了不参与就不对应，返回假。"""

@@ -27,7 +27,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         ids = ids or [-1]
         ev_rows = db.execute(select(GalleryEvent, func.count()).join(GalleryPhoto, GalleryPhoto.event_id == GalleryEvent.id)
                              .where(GalleryPhoto.file_id.in_(ids)).group_by(GalleryEvent.id)
-                             .order_by(GalleryEvent.start_at.desc().nulls_last())).all()
+                             .order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc())).all()
         out["events"] = [{**d, "photos_here": n} for d, (_, n) in zip(views.events(db, user, [e for e, _ in ev_rows]), ev_rows, strict=True)]
         pl_rows = db.execute(select(GalleryPlace, func.count()).join(GalleryPhoto, GalleryPhoto.place_id == GalleryPlace.id)
                              .where(GalleryPhoto.file_id.in_(ids)).group_by(GalleryPlace.id)
@@ -54,7 +54,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         seen = views.seen(db, user)
         here = or_(GalleryEvent.place_id == place_id, GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.place_id == place_id)))
         evs = db.scalars(select(GalleryEvent).where(here, GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
-                         .order_by(GalleryEvent.start_at.desc().nulls_last())).all()
+                         .order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc())).all()
         out["events"] = [e for e in views.events(db, user, list(evs)) if e["place_id"] == place_id]
         if host.can(user, "gallery:people"):
             out["people"] = views.people_in(db, user, GalleryPhoto.place_id == place_id)
