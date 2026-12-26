@@ -6,7 +6,7 @@
 import { ref } from 'vue'
 import { definePlugin } from 'eavekit-web'
 
-export const photosPlugin = ({ menus = [] } = {}) => definePlugin({ name: 'photos', protocol: '0.1', menus })
+export const photosPlugin = ({ blocks = [] } = {}) => definePlugin({ name: 'photos', protocol: '0.1', blocks })
 
 const BASE = '/gallery'
 

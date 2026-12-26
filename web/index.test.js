@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
 import { test } from 'node:test'
+import './testing.js'
 
-// 检查时不装 vue 和 eavekit-web，给最小的替身
-const fake = {
-  vue: 'export const ref = value => ({ value }), computed = get => ({ get value () { return get() } })',
-  'eavekit-web': 'export const definePlugin = x => x'
-}
-const hook = `const fake = ${JSON.stringify(fake)}
-export const resolve = (name, at, next) => fake[name] ? { url: 'data:text/javascript,' + encodeURIComponent(fake[name]), shortCircuit: true } : next(name, at)`
-register(`data:text/javascript,${encodeURIComponent(hook)}`)
-const { useEvent, usePerson, usePhotoPages } = await import('./index.js')
+const { useEvent, usePerson, usePhotoPages, photosPlugin } = await import('./index.js')
 
 test('翻页不重复，刷新时展开的几页一起重取', async () => {
   const asked = []
@@ -37,4 +29,12 @@ test('换了一个人，上一个人晚到的不要', async () => {
 test('事件空了会消失', async () => {
   const it = useEvent({ api: { post: async () => ({ deleted: true }) } }, () => 1)
   assert.equal(await it.removePhotos([1]), false)
+})
+
+test('真的框架收得下，页面的地址没变', async () => {
+  const { createKit } = await import('eavekit-web')
+  const page = { id: 'page', path: '/here', title: '这一页', component: {}, fits: ['page'] }
+  const [block] = createKit({ host: {}, plugins: [photosPlugin({ blocks: [page] })], strict: true }).blocks
+  assert.deepEqual([block.key, block.at], ['photos:/here', ['page']])
+  assert.deepEqual(createKit({ host: {}, plugins: [photosPlugin()], strict: true }).blocks, [])
 })

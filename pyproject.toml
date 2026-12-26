@@ -1,10 +1,10 @@
 [project]
 name = "eavekit-photos"
-version = "0.2.4+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
+version = "0.3.0+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
 description = "照片识别：认出文字、人脸和场景，按人、事件和地点归类"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["eavekit>=0.1.16,<0.2"]
+dependencies = ["eavekit>=0.1.23,<0.2"]
 
 [project.optional-dependencies]
 pinyin = ["pypinyin>=0.51"]

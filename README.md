@@ -78,7 +78,7 @@ kit = Kit(Site(), [photos])
 ## 依赖
 
 - 站点的 `Host`：不传 `faces_dir` 时要有 `storage` 能力，放人脸小图；`Library.accounts` 为真时要有 `people`，按编号查人。
-- 框架 0.1.16 以上。没给 `library` 的，要网盘 0.1.2 以上。
+- 框架 0.1.23 以上。没给 `library` 的，要网盘 0.1.2 以上。
 - 在本机识别要 `pip install 'eavekit-photos[local]'`，不装也能启动。交给节点识别的，站点要自己有任务队列。
 - 有 `vault` 能力时用它给人脸小图的地址签名。
 - `local/` 里的三个识别文件和 `fetch.py` 不引用别的模块，节点程序可以整份抄过去用。
@@ -234,6 +234,10 @@ kit = Kit(Site(), [photos])
 - 照片到几万张以上时，归人的速度没测过。
 
 ## 升级记录
+
+### 0.3.0
+
+要框架 0.1.23。前端照新写法登记。站点自己传菜单的，`photosPlugin({ menus })` 改成 `photosPlugin({ blocks })`，每一项加 `id` 和 `fits: ['page']`，`path` 不变，挪过的位置还在。没有升级步骤，能直接退回 0.2.4，退回时把站点那一处也改回去。
 
 ### 0.2.4
 
