@@ -4,6 +4,8 @@ version = "0.3.1+eave"  # 发版改这里、插件类里的 version、web/packag
 description = "照片识别：认出文字、人脸和场景，按人、事件和地点归类"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["eavekit>=0.1.25,<0.2"]
 
 [project.optional-dependencies]
