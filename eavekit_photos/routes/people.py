@@ -97,14 +97,13 @@ def add(api: APIRouter, plugin: Any) -> None:
         data = body.model_dump(exclude_unset=True)
         if "name" in data:
             name = (data["name"] or "").strip()
-            same = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name, GalleryPerson.id != person_id)) \
-                if name else None
-            if same is not None and db.scalar(select(GalleryFace.id).where(GalleryFace.person_id == same.id).limit(1)) is None:
-                # 那个人一张照片都不剩了，只占着名字。只让出名字：同名的不一定是同一个人，备注和账号不能跟着过来
-                db.delete(same)
-                db.flush()
-            elif same is not None:
+            seen, empty = views.named(db, user, name, person_id) if name else (None, None)
+            if seen is not None:
                 raise HTTPException(409, f"已经有叫「{name}」的人物，是同一个人就用「合并到…」")
+            if empty is not None:
+                # 那个人一张照片都不剩了，只占着名字。只让出名字：同名的不一定是同一个人，备注和账号不能跟着过来
+                db.delete(empty)
+                db.flush()
             p.name = name
         if "note" in data:
             p.note = data["note"] or ""
@@ -164,7 +163,8 @@ def add(api: APIRouter, plugin: Any) -> None:
         pid = body.person_id
         if body.new_name and body.new_name.strip():
             name = body.new_name.strip()
-            p = db.scalar(select(GalleryPerson).where(GalleryPerson.name == name))
+            seen, empty = views.named(db, user, name)
+            p = seen or empty
             if p is None:
                 p = GalleryPerson(name=name, face_count=0, photo_count=0, hidden=False)
                 db.add(p)

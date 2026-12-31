@@ -9,11 +9,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from eavekit import Permission, Plugin, Setting, Task
+from eavekit import Migration, Permission, Plugin, Setting, Task
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import scenes
+from . import faces, scenes
 from .album import KINDS, Album
 from .drive import FromDrive
 from .library import Library
@@ -38,11 +38,12 @@ class PhotosPlugin(Plugin):
     title = "照片识别"
     tags = ("文件", "工具")
     protocol = "0.1"
-    version = "0.3.1"
+    version = "0.3.2"
     project = "eavekit/eavekit-plugin-photos"
     depends = ("eavekit/eavekit-plugin-drive >=0.1.2",)  # 站点自己给照片的不用，见 __init__
     uses = ("vault", "people", "step_up")
     metadata = Base.metadata
+    migrations = (Migration("face_count", faces.recount),)  # 0.3.2 以前删掉人物，照片上的张数没跟着减
     permissions = (
         Permission("gallery:view", "看图集", "图集"),
         Permission("gallery:edit", "整理图集", "图集"),

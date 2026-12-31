@@ -14,10 +14,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from .models import GalleryFace, GalleryPerson
+from .models import GalleryFace, GalleryPerson, GalleryPhoto
 
 DIM = 512
 MAX_FACES = 60  # 一张照片最多收多少张脸（大合影）
@@ -209,6 +209,13 @@ def merge(db: Session, src_id: int, dst_id: int) -> tuple[GalleryPerson, list[in
 
 
 # ---------------- 删除 ----------------
+
+def recount(db: Session, file_ids: Iterable[int] | None = None) -> None:
+    """照片上记的张数，按还在的脸重数。不给照片就是全部。"""
+    n = select(func.count()).select_from(GalleryFace).where(GalleryFace.file_id == GalleryPhoto.file_id).scalar_subquery()
+    stmt = update(GalleryPhoto).where(GalleryPhoto.face_count != n).values(face_count=n)
+    db.execute(stmt if file_ids is None else stmt.where(GalleryPhoto.file_id.in_(list(file_ids))))
+
 
 def _drop(db: Session, face: GalleryFace, root: Path) -> None:
     """小图按记录里的路径删：照片换了内容以后，目录不在新的内容编号下面。"""

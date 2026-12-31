@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from test_photos import face
 
 from eavekit_photos import GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace, PhotosPlugin
+from eavekit_photos.album import aware
 from eavekit_photos.sign import Signer
 
 PLAIN = "files:view files:upload files:delete gallery:view"
@@ -414,3 +415,97 @@ def test_removing_a_person(mixed, tmp_path):
     assert boss.get(zhang).status_code == 404 and len(list(tmp_path.rglob("photos/**/*.jpg"))) == thumbs - 2
     assert seen(boss) == {a, b, c} and seen(boss, q="张三") == set() and boss.get(li).status_code == 200
     assert (1, "gallery.person_delete", "张三", "删除 2 张脸的特征，涉及 2 张照片") in mixed.site.audits
+
+
+def test_a_place_given_by_hand_shows_only_to_those_who_may_open_it(mixed):
+    """事件的地点是人指定的，那里的照片他一张也看不到：不能从事件里看到地点名。"""
+    boss, who, (a, b, c) = mixed.client(BOSS), mixed.client(PLAIN, 2), mixed.ids
+    places = {p["name"]: p["id"] for p in boss.get("/gallery/places").json()["items"]}
+    event = boss.get(f"/gallery/photos/{a}").json()["event_id"]
+    boss.post(f"/gallery/events/{event}/photos", json={"remove": [b]})  # 秘密医院只剩另一天那张
+    assert boss.patch(f"/gallery/events/{event}", json={"place_id": places["秘密医院"]}).json()["place"] == "秘密医院"
+    assert who.get(f"/gallery/places/{places['秘密医院']}").status_code == 404
+    for path in (f"events/{event}", "events", "events?q=秘密医院", f"events?place_id={places['秘密医院']}", f"photos/{a}", f"places/{places['太湖']}"):
+        assert "秘密医院" not in who.get(f"/gallery/{path}").text, path
+    one = who.get(f"/gallery/events/{event}").json()
+    assert (one["place"], one["place_id"]) == ("太湖", places["太湖"]) and "太湖" in one["title"]  # 换成看得到的照片里的
+    boss.delete("/files", params={"ids": c})  # 进了回收站也一样
+    assert "秘密医院" not in who.get("/gallery/events").text
+
+
+def test_the_unseen_do_not_change_the_order(lab):
+    """两次事件里他看得到的一早一晚，看不到的反过来：先后只按看得到的排。"""
+    rt.queue.stop()
+    boss, who = lab.client(BOSS), lab.client(PEOPLE, 2)
+    secret = boss.post("/files/folders", json={"name": "内部", "restricted": True}).json()["id"]
+    early, late = up(boss, "早.png"), up(boss, "晚.png", "red")
+    hidden = up(boss, "看不到.png", "blue", folder_id=secret)
+    with lab.site.session() as db:
+        place = GalleryPlace(name="太湖", radius_m=500, photo_count=0)
+        db.add(place)
+        db.flush()
+        for fid, day in ((early, 0), (late, 5), (hidden, -9)):
+            item = db.get(FileItem, fid)
+            item.taken_at = NOON + timedelta(days=day)
+            lab.photos.album.added(db, item)
+            lab.photos.album.row(db, fid).place_id = place.id
+            lab.photos.save(db, "faces", item, {"faces": [face(1, fid)]})
+        db.commit()
+        at, pid = place.id, db.scalar(select(GalleryPerson.id))
+    first = boss.post("/gallery/events", json={"title": "早", "file_ids": [early]}).json()["id"]
+    second = boss.post("/gallery/events", json={"title": "晚", "file_ids": [late, hidden]}).json()["id"]
+    lists = {"/gallery/events": "items", "/gallery/events?q=早 ": "items", f"/gallery/places/{at}": "events", f"/gallery/people/{pid}/related": "events"}
+    said = {url: [e["id"] for e in who.get(url).json()[key]] for url, key in lists.items()}
+    assert said == {**dict.fromkeys(lists, [second, first]), "/gallery/events?q=早 ": [first]}
+    assert [e["id"] for e in boss.get("/gallery/events").json()["items"]] == [first, second]
+    assert [e["id"] for p in (1, 2) for e in who.get("/gallery/events", params={"page": p, "page_size": 1}).json()["items"]] == [second, first]
+
+
+def test_what_the_site_gets_about_an_event_is_what_he_sees(mixed, monkeypatch):
+    """站点按事件的时间和地点找材料，不能拿到看不到的照片带来的。"""
+    boss, who, (a, *_) = mixed.client(BOSS), mixed.client(PLAIN, 2), mixed.ids
+    event, got = boss.get(f"/gallery/photos/{a}").json()["event_id"], []
+    monkeypatch.setattr(type(mixed.photos.library), "event_more", lambda self, db, user, e, names, days: got.append((e.id, e.title, e.start_at, e.end_at, e.place_id)) or {})
+    assert who.get(f"/gallery/events/{event}/related").status_code == 200
+    shown = who.get(f"/gallery/events/{event}").json()
+    assert (got[0][0], got[0][1], got[0][4]) == (event, shown["title"], shown["place_id"]) and aware(got[0][2]) == aware(got[0][3]) == NOON
+
+
+def test_a_name_known_only_from_the_unseen(mixed):
+    """看不到李四的人给脸起名叫李四：不能归到那个人名下，也不能从报错里试出有没有这个人。"""
+    boss, ed, (a, *_) = mixed.client(BOSS), mixed.client(f"{PEOPLE} gallery:edit", 3), mixed.ids
+    people = {p["name"]: p["id"] for p in boss.get("/gallery/people").json()["items"]}
+    assert boss.patch(f"/gallery/people/{people['李四']}", json={"note": "病人"}).status_code == 200
+    one = boss.get(f"/gallery/photos/{a}").json()["faces"][0]["id"]
+    got = ed.post(f"/gallery/faces/{one}", json={"new_name": "李四"})
+    assert got.status_code == 200 and got.json()["person_id"] != people["李四"] and "病人" not in ed.get("/gallery/people").text
+    assert ed.patch(f"/gallery/people/{got.json()['person_id']}", json={"name": "王五"}).status_code == 200
+    assert ed.patch(f"/gallery/people/{got.json()['person_id']}", json={"name": "李四"}).status_code == 200
+    assert boss.get(f"/gallery/people/{people['李四']}").json()["note"] == "病人"
+    assert boss.post(f"/gallery/faces/{one}", json={"new_name": "李四"}).json()["person_id"] in {p["id"] for p in boss.get("/gallery/people", params={"q": "李四"}).json()["items"]}
+
+
+def test_face_numbers_go_with_the_person(mixed):
+    """删掉人物：照片上的张数按剩下的脸算，另一个人的还在。"""
+    boss, (a, b, c) = mixed.client(BOSS), mixed.ids
+    with mixed.site.session() as db:
+        mixed.photos.save(db, "faces", db.get(FileItem, b), {"faces": [face(1, 5), face(2, 6)]})
+        db.commit()
+    count = lambda: [boss.get(f"/gallery/photos/{i}").json()["face_count"] for i in (a, b, c)]
+    assert count() == [1, 2, 1]
+    zhang = next(p["id"] for p in boss.get("/gallery/people").json()["items"] if p["name"] == "张三")
+    assert boss.delete(f"/gallery/people/{zhang}").status_code == 200
+    assert count() == [0, 1, 1]
+
+
+def test_old_face_numbers_are_put_right(mixed):
+    """以前删过人物的，升级时按还在的脸重数一遍。"""
+    with mixed.site.session() as db:
+        for i, n in zip(mixed.ids, (4, 0, 1), strict=True):
+            db.get(GalleryPhoto, i).face_count = n
+        db.commit()
+        [step] = [m for m in mixed.photos.migrations if m.key == "face_count"]
+        for _ in range(2):
+            step.run(db)
+            db.commit()
+        assert [db.scalar(select(GalleryPhoto.face_count).where(GalleryPhoto.file_id == i)) for i in mixed.ids] == [1, 1, 1]

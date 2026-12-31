@@ -267,6 +267,7 @@ class Album:
     def drop_person(self, db: Session, person: GalleryPerson) -> int:
         """删掉人物和他的全部人脸特征、小图，返回涉及几张照片。照片不动。"""
         files = faces.drop_person(db, person, self.root())
+        faces.recount(db, files)
         self.refresh_labels(db, files)
         return len(files)
 
