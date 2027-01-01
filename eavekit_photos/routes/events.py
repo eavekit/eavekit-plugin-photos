@@ -33,8 +33,10 @@ def add(api: APIRouter, plugin: Any) -> None:
     def events(user: Any = host.user("gallery:view"), db: Session = host.db(), q: str = "", place_id: int | None = None, year: int | None = Query(None, ge=1900, le=2200),
                page: int = Query(1, ge=1), page_size: int = Query(40, ge=1, le=200)):
         seen = views.seen(db, user)
-        stmt = select(GalleryEvent).where(GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
-        stmt = stmt.order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc(), GalleryEvent.id.desc())
+        # 先后也只按看得到的照片排，存着的 start_at 里有看不到的
+        shot = (select(GalleryPhoto.event_id.label("id"), func.min(lib.model.taken_at).label("start")).join(lib.model, lib.model.id == GalleryPhoto.file_id)
+                .where(GalleryPhoto.event_id.is_not(None), GalleryPhoto.file_id.in_(seen)).group_by(GalleryPhoto.event_id).subquery())
+        stmt = select(GalleryEvent).join(shot, shot.c.id == GalleryEvent.id).order_by(shot.c.start.is_(None), shot.c.start.desc(), GalleryEvent.id.desc())
         if q.strip() or place_id is not None or year is not None:  # 按这个人看到的样子来找，不然能试出看不到的照片里有什么
             got = views.events(db, user, list(db.scalars(stmt)))
             if year is not None:

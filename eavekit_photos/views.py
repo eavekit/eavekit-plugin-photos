@@ -55,6 +55,22 @@ class Views:
             raise HTTPException(403, f"这个{what}里还有你看不到的照片，不能整个改动")
         return obj
 
+    def places_open(self, db: Session, user: Any, ids: Iterable[int]) -> set[int]:
+        """这些地点里这个人打得开的，和 open 一样：有看得到的照片，或者还空着。"""
+        ids = set(ids)
+        used = set(db.scalars(select(GalleryPhoto.place_id).where(GalleryPhoto.place_id.in_(ids)).distinct())) if ids else set()
+        if not used:
+            return ids
+        return ids - used | set(db.scalars(select(GalleryPhoto.place_id).where(GalleryPhoto.place_id.in_(used), GalleryPhoto.file_id.in_(self.seen(db, user))).distinct()))
+
+    def named(self, db: Session, user: Any, name: str, but: int | None = None) -> tuple[GalleryPerson | None, GalleryPerson | None]:
+        """叫这个名字的人物：（看得到的，一张脸都没有了的）。but 是不算的那个。
+
+        只在看不到的照片里的当没有，会多出一个同名的：说出来，或者归到他名下，就知道有这个人了。"""
+        people = select(GalleryPerson).where(GalleryPerson.name == name, GalleryPerson.id != (but or 0)).order_by(GalleryPerson.id).limit(1)
+        faces = select(GalleryFace.id).where(GalleryFace.person_id == GalleryPerson.id)
+        return db.scalar(people.where(faces.where(GalleryFace.file_id.in_(self.seen(db, user))).exists())), db.scalar(people.where(~faces.exists()))
+
     def check_files(self, db: Session, user: Any, file_ids: Iterable[int]) -> None:
         """写接口收到的照片：要存在、这个人看得到、是图片。"""
         ids = set(file_ids or [])
@@ -103,7 +119,7 @@ class Views:
     def events(self, db: Session, user: Any, events: list[GalleryEvent]) -> list[dict[str, Any]]:
         """时间、地点、封面、张数和自动标题，一律现按看得到的照片算，不用存着的：那里面可能有受限的、回收站里的照片带来的。
 
-        人写的标题和说明照给。事件上存着的地点，照片里都没有的就是人指定的，也照给。"""
+        人写的标题和说明照给。事件上存着的地点，照片里都没有的就是人指定的，这个人打得开那个地点才给，打不开就还按看得到的照片算。"""
         m, ids = self.lib.model, [e.id for e in events] or [-1]
         rows: dict[int, list[Any]] = {}
         for r in db.execute(select(GalleryPhoto, m.taken_at).join(m, m.id == GalleryPhoto.file_id)
@@ -111,6 +127,7 @@ class Views:
             rows.setdefault(r[0].event_id, []).append(r)
         from_photos = {(r.event_id, r.place_id) for r in db.execute(select(GalleryPhoto.event_id, GalleryPhoto.place_id).where(GalleryPhoto.event_id.in_(ids)))}
         wanted = {e.place_id for e in events} | {p.place_id for rs in rows.values() for p, _ in rs}
+        by_hand = self.places_open(db, user, {e.place_id for e in events if e.place_id and (e.id, e.place_id) not in from_photos})
         places = {p.id: p for p in db.scalars(select(GalleryPlace).where(GalleryPlace.id.in_([i for i in wanted if i] or [-1])))}
         gps = self.lib.shows_gps(user)
         out = []
@@ -119,7 +136,8 @@ class Views:
             shot = {p.file_id for p, _ in mine}
             cover = e.cover_file_id if e.cover_file_id in shot else next(iter(sorted(shot)), None)
             start, end = span([t for _, t in mine])
-            place = places.get(common_place([p for p, _ in mine]) if (e.id, e.place_id) in from_photos else e.place_id)
+            as_shot = (e.id, e.place_id) in from_photos or (e.place_id and e.place_id not in by_hand)
+            place = places.get(common_place([p for p, _ in mine]) if as_shot else e.place_id)
             title = auto_title(start, end, place, [p for p, _ in mine]) if e.auto_title else e.title
             out.append({"id": e.id, "title": title or "未命名事件", "auto_title": e.auto_title, "description": e.description,
                         "start_at": start, "end_at": end, "place_id": place.id if place else None,
@@ -129,6 +147,15 @@ class Views:
 
     def event(self, db: Session, user: Any, e: GalleryEvent) -> dict[str, Any]:
         return self.events(db, user, [e])[0]
+
+    def event_for_site(self, db: Session, user: Any, e: GalleryEvent) -> GalleryEvent:
+        """交给站点找材料的事件：另做一份，时间、地点、标题、封面和张数换成这个人看得到的。不在会话里，改了也不会存。"""
+        shown = self.event(db, user, e)
+        bare = any(t is not None and t.tzinfo is None for t in (e.start_at, e.end_at))  # 有的数据库取出来不带时区，保持原样
+        start, end = (t.replace(tzinfo=None) if t and bare else t for t in (shown["start_at"], shown["end_at"]))
+        cover = e.cover_file_id if db.scalar(self.seen(db, user).where(GalleryPhoto.file_id == e.cover_file_id)) else None
+        return GalleryEvent(**{c.key: getattr(e, c.key) for c in GalleryEvent.__table__.columns} | {
+            "title": shown["title"], "start_at": start, "end_at": end, "place_id": shown["place_id"], "photo_count": shown["photo_count"], "cover_file_id": cover})
 
     def places(self, db: Session, user: Any, places: list[GalleryPlace]) -> list[dict[str, Any]]:
         """坐标只给看得到拍摄位置的人，张数只数看得到的。"""

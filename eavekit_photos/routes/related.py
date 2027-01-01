@@ -11,6 +11,11 @@ from ..models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, Gal
 from ._common import account_name
 
 
+def latest(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """新的在前，没有时间的在最后。按给出去的时间排，那是只算看得到的照片的。"""
+    return sorted(events, key=lambda e: (e["start_at"] is not None, e["start_at"] and e["start_at"].timestamp(), e["id"]), reverse=True)
+
+
 def add(api: APIRouter, plugin: Any) -> None:
     host, lib, views = plugin.kit.host, plugin.library, plugin.views
     m = lib.model
@@ -26,9 +31,8 @@ def add(api: APIRouter, plugin: Any) -> None:
             return out
         ids = ids or [-1]
         ev_rows = db.execute(select(GalleryEvent, func.count()).join(GalleryPhoto, GalleryPhoto.event_id == GalleryEvent.id)
-                             .where(GalleryPhoto.file_id.in_(ids)).group_by(GalleryEvent.id)
-                             .order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc())).all()
-        out["events"] = [{**d, "photos_here": n} for d, (_, n) in zip(views.events(db, user, [e for e, _ in ev_rows]), ev_rows, strict=True)]
+                             .where(GalleryPhoto.file_id.in_(ids)).group_by(GalleryEvent.id)).all()
+        out["events"] = latest([{**d, "photos_here": n} for d, (_, n) in zip(views.events(db, user, [e for e, _ in ev_rows]), ev_rows, strict=True)])
         pl_rows = db.execute(select(GalleryPlace, func.count()).join(GalleryPhoto, GalleryPhoto.place_id == GalleryPlace.id)
                              .where(GalleryPhoto.file_id.in_(ids)).group_by(GalleryPlace.id)
                              .order_by(func.count().desc())).all()
@@ -53,9 +57,8 @@ def add(api: APIRouter, plugin: Any) -> None:
         out = views.place(db, user, views.open(db, user, GalleryPlace, place_id, "地点"))
         seen = views.seen(db, user)
         here = or_(GalleryEvent.place_id == place_id, GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.place_id == place_id)))
-        evs = db.scalars(select(GalleryEvent).where(here, GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))
-                         .order_by(GalleryEvent.start_at.is_(None), GalleryEvent.start_at.desc())).all()
-        out["events"] = [e for e in views.events(db, user, list(evs)) if e["place_id"] == place_id]
+        evs = db.scalars(select(GalleryEvent).where(here, GalleryEvent.id.in_(select(GalleryPhoto.event_id).where(GalleryPhoto.file_id.in_(seen))))).all()
+        out["events"] = latest([e for e in views.events(db, user, list(evs)) if e["place_id"] == place_id])
         if host.can(user, "gallery:people"):
             out["people"] = views.people_in(db, user, GalleryPhoto.place_id == place_id)
         return out
@@ -71,4 +74,4 @@ def add(api: APIRouter, plugin: Any) -> None:
                                    .join(GalleryPhoto, GalleryPhoto.file_id == GalleryFace.file_id)
                                    .where(GalleryPhoto.event_id == event_id, GalleryPhoto.file_id.in_(views.seen(db, user)), GalleryPerson.name != "",
                                           GalleryPerson.hidden.is_(False)).distinct()))
-        return {"documents": [], **lib.event_more(db, user, e, names, days)}
+        return {"documents": [], **lib.event_more(db, user, views.event_for_site(db, user, e), names, days)}
