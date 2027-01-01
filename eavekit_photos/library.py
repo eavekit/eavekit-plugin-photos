@@ -47,7 +47,7 @@ class Library:
 
     def in_folder(self, db: Session, user: Any, stmt: Select, folder: str, recursive: bool) -> Select:
         """只留某个文件夹里的，folder 是编号，root 表示最外层。"""
-        raise HTTPException(400, "这里没有文件夹")
+        raise HTTPException(400, "文件夹不存在")
 
     def search(self, db: Session, user: Any, stmt: Select, q: str, people: bool) -> Select:
         """按关键词找照片。默认在人物、地点、事件、场景里找，多个词要同时满足。people 为假时不能按人找。"""

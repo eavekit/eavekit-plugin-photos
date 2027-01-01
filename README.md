@@ -138,7 +138,7 @@ kit = Kit(Site(), [photos])
 
 ### 定时任务和事件
 
-- 定时任务“照片归进事件”每 2 分钟运行一次。站点需要定时调用 `kit.run_tasks`，否则照片不会自动归入事件。
+- 定时任务“照片归入事件”每 2 分钟运行一次。站点需要定时调用 `kit.run_tasks`，否则照片不会自动归入事件。
 - 监听 `file.derived`、`file.replaced`、`file.purged` 三个事件，由网盘等管理文件的插件发送。
 
 ### 前端
@@ -248,7 +248,7 @@ kit = Kit(Site(), [photos])
 
 ## 升级记录
 
-### 0.3.2
+### 0.3.3
 
 各版本的更新内容、升级方法和能否回退，见 [CHANGELOG.md](CHANGELOG.md)。
 

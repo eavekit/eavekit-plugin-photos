@@ -38,25 +38,25 @@ class PhotosPlugin(Plugin):
     title = "照片识别"
     tags = ("文件", "工具")
     protocol = "0.1"
-    version = "0.3.2"
+    version = "0.3.3"
     project = "eavekit/eavekit-plugin-photos"
     depends = ("eavekit/eavekit-plugin-drive >=0.1.2",)  # 站点自己给照片的不用，见 __init__
     uses = ("vault", "people", "step_up")
     metadata = Base.metadata
     migrations = (Migration("face_count", faces.recount),)  # 0.3.2 以前删掉人物，照片上的张数没跟着减
     permissions = (
-        Permission("gallery:view", "看图集", "图集"),
+        Permission("gallery:view", "查看图集", "图集"),
         Permission("gallery:edit", "整理图集", "图集"),
-        Permission("gallery:people", "看人物", "图集"),
+        Permission("gallery:people", "查看人物", "图集"),
     )
     settings = (
         Setting("gallery_faces", "人脸识别", True),
         Setting("gallery_scene", "场景标签", True),
-        Setting("face_threshold", "同一人相似度阈值", 0.45, "调高分得更细，更少误合并", least=0.1, most=0.95),
-        Setting("face_min_size", "最小人脸", 40, "更小的脸不单独开新人物，但能归到已有的人", unit="像素", least=0),
-        Setting("event_gap_hours", "事件间隔", 4, "拍摄时间相隔不超过这么多小时的照片算同一次活动", unit="小时", least=0),
-        Setting("place_radius_m", "地点半径", 500, "相距不超过这么多米算同一个地点", unit="米", least=1),
-        Setting("scene_labels", "场景标签表", "", "逗号隔开，空着就用自带的一组"),
+        Setting("face_threshold", "同一人相似度阈值", 0.45, "值越高，区分越严格，误合并越少", least=0.1, most=0.95),
+        Setting("face_min_size", "最小人脸", 40, "小于此尺寸的人脸不会创建新人物，但可归入已有人物", unit="像素", least=0),
+        Setting("event_gap_hours", "事件间隔", 4, "拍摄时间间隔不超过此值的照片归为同一事件", unit="小时", least=0),
+        Setting("place_radius_m", "地点半径", 500, "相距不超过此值的照片归为同一地点", unit="米", least=1),
+        Setting("scene_labels", "场景标签表", "", "多个用逗号分隔；留空则使用内置标签"),
     )
 
     def __init__(self, library: Library | None = None, *, faces_dir: Callable[[], Path] | None = None, signer: Signer | None = None) -> None:
@@ -69,7 +69,7 @@ class PhotosPlugin(Plugin):
         self.album = Album(library, lambda key: self.kit.host.setting(key),
                            faces_dir or (lambda: self.kit.host.data_dir(self.name)))
         self.views = Views(library, self.album, self.signer, lambda *a: self.kit.host.can(*a))
-        self.tasks = (Task("照片归进事件", self.tick, minutes=2),)
+        self.tasks = (Task("照片归入事件", self.tick, minutes=2),)
         self.on = {"file.derived": self.album.added, "file.replaced": self.album.replaced,
                    "file.purged": lambda db, item: self.album.forget(db, item.id)}
 
@@ -113,7 +113,7 @@ class PhotosPlugin(Plugin):
             self.library.save_text(db, item, text, {"engine": str(res.get("engine", ""))[:60], "chars": len(text),
                                                     "seconds": res.get("seconds")})
         else:
-            raise ValueError(f"不认识的种类 {kind}")
+            raise ValueError(f"无法识别的种类 {kind}")
         return True
 
     def todo(self, db: Session, kind: str, limit: int = 20) -> Sequence[Any]:
