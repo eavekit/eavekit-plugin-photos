@@ -22,7 +22,7 @@ class PlaceIn(BaseModel):
 
 def _both(lat: float | None, lon: float | None) -> None:
     if (lat is None) != (lon is None):
-        raise HTTPException(400, "纬度和经度要一起写")
+        raise HTTPException(400, "纬度和经度须同时填写")
 
 
 def add(api: APIRouter, plugin: Any) -> None:
@@ -40,7 +40,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     def create_place(body: PlaceIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         """手动建地点（没有 GPS 的照片可以手动指到这里）。"""
         if not (body.name or "").strip():
-            raise HTTPException(400, "地点要有名字")
+            raise HTTPException(400, "请填写地点名称")
         _both(body.lat, body.lon)
         p = GalleryPlace(name=body.name.strip(), note=body.note or "", lat=body.lat, lon=body.lon,
                          radius_m=body.radius_m or host.setting("place_radius_m"), photo_count=0)

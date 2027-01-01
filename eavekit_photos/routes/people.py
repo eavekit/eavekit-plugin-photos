@@ -99,7 +99,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             name = (data["name"] or "").strip()
             seen, empty = views.named(db, user, name, person_id) if name else (None, None)
             if seen is not None:
-                raise HTTPException(409, f"已经有叫「{name}」的人物，是同一个人就用「合并到…」")
+                raise HTTPException(409, f"人物“{name}”已存在。如为同一人，请使用“合并到…”")
             if empty is not None:
                 # 那个人一张照片都不剩了，只占着名字。只让出名字：同名的不一定是同一个人，备注和账号不能跟着过来
                 db.delete(empty)
@@ -119,7 +119,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         if data.get("cover_face_id"):
             f = db.get(GalleryFace, data["cover_face_id"])
             if f is None or f.person_id != person_id:
-                raise HTTPException(400, "封面必须是这个人的脸")
+                raise HTTPException(400, "封面必须是此人物的人脸")
             views.check_files(db, user, [f.file_id])  # 不能拿自己看不到的照片里的脸当封面
             p.cover_face_id = f.id
         db.flush()
@@ -147,7 +147,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             p = views.open(db, user, GalleryPerson, person_id, "人物")
             here = select(GalleryFace.id).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id)
             if db.scalar(lib.alive(here.where(GalleryFace.file_id.not_in(views.seen(db, user)))).limit(1)) is not None:
-                raise HTTPException(403, "这个人物里还有你看不到的照片，不能删")
+                raise HTTPException(403, "此人物包含你无权查看的照片，不能删除")
             host.step_up(db, request, user, "删除人物和人脸特征")
             name, faces = p.name or f"#{p.id}", db.scalar(select(func.count()).select_from(GalleryFace).where(GalleryFace.person_id == person_id)) or 0
             photos = album.drop_person(db, p)

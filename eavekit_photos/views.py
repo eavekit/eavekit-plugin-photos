@@ -52,7 +52,7 @@ class Views:
             if db.scalar(select(table.file_id).where(column == id).limit(1)) is not None or model is GalleryPerson or getattr(obj, "created_by", "") == AUTO:
                 raise HTTPException(404, f"{what}不存在")
         if whole and self.unseen(db, user, column, [id]):
-            raise HTTPException(403, f"这个{what}里还有你看不到的照片，不能整个改动")
+            raise HTTPException(403, f"此{what}包含你无权查看的照片，不能整体修改")
         return obj
 
     def places_open(self, db: Session, user: Any, ids: Iterable[int]) -> set[int]:

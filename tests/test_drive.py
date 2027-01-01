@@ -326,8 +326,8 @@ def test_anyone_may_stay_out(tmp_path):
             pid = recognize()
             assert boss.patch(f"/gallery/people/{pid}", json={"name": "张三", "user_id": 1}).status_code == 200
             assert me.get("/gallery/me").json()["people"][0]["name"] == "张三" and lab.client().get("/gallery/me").status_code == 401
-            assert me.post("/gallery/me/opt-out", json={"on": True}).json()["note"].startswith("删掉了对应到你的 1 个人物")
-            assert "什么也没有删" in me.post("/gallery/me/opt-out", json={"on": True}).json()["note"]
+            assert me.post("/gallery/me/opt-out", json={"on": True}).json()["note"].startswith("已删除与你关联的 1 个人物")
+            assert "未删除任何内容" in me.post("/gallery/me/opt-out", json={"on": True}).json()["note"]
             assert boss.get("/gallery/people").json()["items"] == [] and not list(tmp_path.rglob("photos/**/*.jpg"))
             assert boss.patch(f"/gallery/people/{recognize()}", json={"user_id": 1}).status_code == 409
             assert me.post("/gallery/me/opt-out", json={"on": False}).json()["opt_out"] is False
@@ -406,7 +406,7 @@ def test_removing_a_person(mixed, tmp_path):
     with mixed.site.session() as db:  # 张三也在一张受限的照片里
         mixed.photos.save(db, "faces", db.get(FileItem, b), {"faces": [face(1, 5), face(2, 6)]})
         db.commit()
-    assert "看不到" in some.delete(zhang).json()["detail"]
+    assert "无权查看" in some.delete(zhang).json()["detail"]
     mixed.site.verified = False
     assert boss.delete(zhang).status_code == 428 and boss.get(zhang).status_code == 200
     mixed.site.verified = True
