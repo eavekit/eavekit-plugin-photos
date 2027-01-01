@@ -327,7 +327,7 @@ def test_anyone_may_stay_out(tmp_path):
             assert boss.patch(f"/gallery/people/{pid}", json={"name": "张三", "user_id": 1}).status_code == 200
             assert me.get("/gallery/me").json()["people"][0]["name"] == "张三" and lab.client().get("/gallery/me").status_code == 401
             assert me.post("/gallery/me/opt-out", json={"on": True}).json()["note"].startswith("已删除与你关联的 1 个人物")
-            assert "什么也没有删" in me.post("/gallery/me/opt-out", json={"on": True}).json()["note"]
+            assert "未删除任何内容" in me.post("/gallery/me/opt-out", json={"on": True}).json()["note"]
             assert boss.get("/gallery/people").json()["items"] == [] and not list(tmp_path.rglob("photos/**/*.jpg"))
             assert boss.patch(f"/gallery/people/{recognize()}", json={"user_id": 1}).status_code == 409
             assert me.post("/gallery/me/opt-out", json={"on": False}).json()["opt_out"] is False
