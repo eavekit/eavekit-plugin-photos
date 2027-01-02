@@ -34,7 +34,7 @@ def available() -> str | None:
         import numpy  # noqa: F401
         import onnxruntime  # noqa: F401
     except ImportError:
-        return "没有安装人脸依赖：pip install 'eavekit-photos[local]'"
+        return "没有安装人脸依赖：pip install 'eavekit-photos[local]'"  # i18n: 识别程序单独用，不带翻译
     return None
 
 
@@ -75,10 +75,10 @@ def ensure_models(cfg) -> Path:
                     tmp.replace(d / base)
     except zipfile.BadZipFile:
         pkg.unlink(missing_ok=True)
-        raise RuntimeError("人脸模型包损坏，已删除，下次重试会重新下载") from None
+        raise RuntimeError("人脸模型包损坏，已删除，下次重试会重新下载") from None  # i18n: 识别程序单独用，不带翻译
     if not (d / DET_FILE).is_file() or not (d / REC_FILE).is_file():
         pkg.unlink(missing_ok=True)
-        raise RuntimeError(f"模型包里没有 {DET_FILE} / {REC_FILE}")
+        raise RuntimeError(f"模型包里没有 {DET_FILE} / {REC_FILE}")  # i18n: 识别程序单独用，不带翻译
     pkg.unlink(missing_ok=True)
     return d
 
@@ -255,7 +255,7 @@ def run(path: Path, file: dict[str, Any], cfg) -> dict[str, Any]:
     t0 = time.perf_counter()
     ext = (file.get("ext") or "").lower()
     if ext not in IMAGE_EXTS:
-        raise ValueError(f"不支持对 .{ext} 做人脸识别")
+        raise ValueError(f"不支持对 .{ext} 做人脸识别")  # i18n: 识别程序单独用，不带翻译
     det, rec = _get(cfg)
     img = load_image(path)
     faces = analyze(img, det, rec)

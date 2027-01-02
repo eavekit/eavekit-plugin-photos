@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from eavekit import i18n
 from eavekit.words import match
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -9,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import GalleryEvent, GalleryPhoto, GalleryPlace
+from ..text import T
 from ._common import MergeIn
 
 
@@ -22,7 +24,7 @@ class PlaceIn(BaseModel):
 
 def _both(lat: float | None, lon: float | None) -> None:
     if (lat is None) != (lon is None):
-        raise HTTPException(400, "纬度和经度须同时填写")
+        raise HTTPException(400, i18n.local(T("place.both")))
 
 
 def add(api: APIRouter, plugin: Any) -> None:
@@ -40,7 +42,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     def create_place(body: PlaceIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         """手动建地点（没有 GPS 的照片可以手动指到这里）。"""
         if not (body.name or "").strip():
-            raise HTTPException(400, "请填写地点名称")
+            raise HTTPException(400, i18n.local(T("place.name")))
         _both(body.lat, body.lon)
         p = GalleryPlace(name=body.name.strip(), note=body.note or "", lat=body.lat, lon=body.lon,
                          radius_m=body.radius_m or host.setting("place_radius_m"), photo_count=0)
@@ -50,7 +52,7 @@ def add(api: APIRouter, plugin: Any) -> None:
 
     @api.patch("/places/{place_id}")
     def update_place(place_id: int, body: PlaceIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
-        p = views.open(db, user, GalleryPlace, place_id, "地点")
+        p = views.open(db, user, GalleryPlace, place_id, T("what.place"))
         data = body.model_dump(exclude_unset=True)
         if "name" in data:
             p.name = (data["name"] or "").strip()
@@ -73,9 +75,9 @@ def add(api: APIRouter, plugin: Any) -> None:
     @api.post("/places/{place_id}/merge")
     def merge_place(place_id: int, body: MergeIn, user: Any = host.user("gallery:view", "gallery:edit"), db: Session = host.db()):
         if place_id == body.into:
-            raise HTTPException(400, "不能合并到自己")
-        src = views.open(db, user, GalleryPlace, place_id, "地点", whole=True)
-        dst = views.open(db, user, GalleryPlace, body.into, "目标地点")
+            raise HTTPException(400, i18n.local(T("self")))
+        src = views.open(db, user, GalleryPlace, place_id, T("what.place"), whole=True)
+        dst = views.open(db, user, GalleryPlace, body.into, T("what.place.to"))
         files = []
         for row in db.scalars(select(GalleryPhoto).where(GalleryPhoto.place_id == place_id)):
             row.place_id = dst.id

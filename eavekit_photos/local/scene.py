@@ -15,9 +15,9 @@ KIND = "scene"
 IMAGE_EXTS = {"jpg", "jpeg", "png", "bmp", "webp", "gif", "tif", "tiff"}
 DEFAULT_MODEL = "OFA-Sys/chinese-clip-vit-base-patch16"
 # 后台没下发标签表时用这一组
-DEFAULT_LABELS = ["合影", "颁奖", "比赛现场", "答辩", "会议", "讲座", "实验室", "做实验", "野外采样", "河道", "湖泊",
-                  "水面", "无人船", "无人机", "电路板", "电脑屏幕", "海报", "证书", "文档", "展台", "户外", "室内", "夜景"]
-PROMPT = "一张{}的照片"
+DEFAULT_LABELS = ["合影", "颁奖", "比赛现场", "答辩", "会议", "讲座", "实验室", "做实验", "野外采样", "河道", "湖泊",  # i18n: 识别程序单独用，不带翻译
+                  "水面", "无人船", "无人机", "电路板", "电脑屏幕", "海报", "证书", "文档", "展台", "户外", "室内", "夜景"]  # i18n: 识别程序单独用，不带翻译
+PROMPT = "一张{}的照片"  # i18n: 识别程序单独用，不带翻译
 
 _state: dict[str, Any] = {}
 _loading = threading.Lock()  # 任务线程和查询线程可能同时来装模型
@@ -35,10 +35,10 @@ def available() -> str | None:
         import transformers  # noqa: F401
     except ModuleNotFoundError as e:
         if e.name in ("torch", "transformers"):
-            return "没有安装场景标签依赖：pip install 'eavekit-photos[local]'"
-        return f"场景标签依赖装了但导入失败：{e}"[:300]
+            return "没有安装场景标签依赖：pip install 'eavekit-photos[local]'"  # i18n: 识别程序单独用，不带翻译
+        return f"场景标签依赖装了但导入失败：{e}"[:300]  # i18n: 识别程序单独用，不带翻译
     except (ImportError, OSError) as e:  # Windows 缺 VC 运行库时 torch 抛的是 OSError
-        return f"场景标签依赖装了但导入失败：{e}"[:300]
+        return f"场景标签依赖装了但导入失败：{e}"[:300]  # i18n: 识别程序单独用，不带翻译
     return None
 
 
@@ -99,7 +99,7 @@ def run(path: Path, file: dict[str, Any], cfg) -> dict[str, Any]:
     t0 = time.perf_counter()
     ext = (file.get("ext") or "").lower()
     if ext not in IMAGE_EXTS:
-        raise ValueError(f"不支持对 .{ext} 打场景标签")
+        raise ValueError(f"不支持对 .{ext} 打场景标签")  # i18n: 识别程序单独用，不带翻译
     import torch
     from PIL import Image, ImageOps
 

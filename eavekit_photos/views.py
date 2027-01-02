@@ -3,14 +3,17 @@
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from eavekit import i18n
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import scenes
 from .album import AUTO, Album, auto_title, common_place, place_label, span
 from .library import Library
 from .models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
 from .sign import Signer
+from .text import T
 
 
 class Views:
@@ -45,14 +48,14 @@ class Views:
         whole 是要整个动它，例如解散、合并：里面有看不到的照片就不许。"""
         obj = db.get(model, id)
         if obj is None:
-            raise HTTPException(404, f"{what}不存在")
+            raise HTTPException(404, i18n.local(T("none", what=what)))
         table = GalleryFace if model is GalleryPerson else GalleryPhoto
         column = {GalleryPerson: GalleryFace.person_id, GalleryEvent: GalleryPhoto.event_id, GalleryPlace: GalleryPhoto.place_id}[model]
         if db.scalar(select(table.file_id).where(column == id, table.file_id.in_(self.seen(db, user))).limit(1)) is None:
             if db.scalar(select(table.file_id).where(column == id).limit(1)) is not None or model is GalleryPerson or getattr(obj, "created_by", "") == AUTO:
-                raise HTTPException(404, f"{what}不存在")
+                raise HTTPException(404, i18n.local(T("none", what=what)))
         if whole and self.unseen(db, user, column, [id]):
-            raise HTTPException(403, f"此{what}包含你无权查看的照片，不能整体修改")
+            raise HTTPException(403, i18n.local(T("whole", what=what)))
         return obj
 
     def places_open(self, db: Session, user: Any, ids: Iterable[int]) -> set[int]:
@@ -78,7 +81,7 @@ class Views:
             return
         m = self.lib.model
         if set(db.scalars(self.lib.images(self.lib.visible(db, user, select(m.id).where(m.id.in_(ids)))))) != ids:
-            raise HTTPException(400, "有照片不存在、不是图片或你没有权限")
+            raise HTTPException(400, i18n.local(T("files.bad")))
 
     # ---------------- 长什么样 ----------------
 
@@ -88,7 +91,7 @@ class Views:
             out.pop("gps", None)
         return {**out, "event_id": row.event_id if row else None, "place_id": row.place_id if row else None,
                 "face_count": row.face_count if row else 0,
-                "scene": [t["label"] for t in (row.scene or [])[:3]] if row else []}
+                "scene": [i18n.local(scenes.named(t["label"])) for t in (row.scene or [])[:3]] if row else []}
 
     def _thumb(self, face_id: int) -> str:
         return f"gallery/faces/{face_id}/thumb?k={self.signer.sign(face_id)}"
@@ -101,7 +104,7 @@ class Views:
     def person(self, p: GalleryPerson, user_name: str | None = None, *, faces: set[int], count: tuple[int, int]) -> dict[str, Any]:
         """faces 是 shown_faces 的结果，不在里面的头像不签名。count 是看得到的（脸数，照片数）。"""
         cover = p.cover_face_id if p.cover_face_id and p.cover_face_id in faces else None
-        return {"id": p.id, "name": p.name, "label": p.name or f"未命名 #{p.id}", "note": p.note, "user_id": p.user_id,
+        return {"id": p.id, "name": p.name, "label": p.name or i18n.local(T("person.none", id=p.id)), "note": p.note, "user_id": p.user_id,
                 "user_name": user_name, "hidden": p.hidden, "face_count": count[0], "photo_count": count[1],
                 "cover": self._thumb(cover) if cover else None}
 
@@ -117,7 +120,12 @@ class Views:
         return [self.person(p, (user_names or {}).get(p.user_id), faces=shown, count=counts.get(p.id, (0, 0))) for p in people]
 
     def events(self, db: Session, user: Any, events: list[GalleryEvent]) -> list[dict[str, Any]]:
-        """时间、地点、封面、张数和自动标题，一律现按看得到的照片算，不用存着的：那里面可能有受限的、回收站里的照片带来的。
+        return i18n.local(self.found(db, user, events))
+
+    def found(self, db: Session, user: Any, events: list[GalleryEvent]) -> list[dict[str, Any]]:
+        """还没换语言的，按标题找时用。
+
+        时间、地点、封面、张数和自动标题，一律现按看得到的照片算，不用存着的：那里面可能有受限的、回收站里的照片带来的。
 
         人写的标题和说明照给。事件上存着的地点，照片里都没有的就是人指定的，这个人打得开那个地点才给，打不开就还按看得到的照片算。"""
         m, ids = self.lib.model, [e.id for e in events] or [-1]
@@ -139,7 +147,7 @@ class Views:
             as_shot = (e.id, e.place_id) in from_photos or (e.place_id and e.place_id not in by_hand)
             place = places.get(common_place([p for p, _ in mine]) if as_shot else e.place_id)
             title = auto_title(start, end, place, [p for p, _ in mine]) if e.auto_title else e.title
-            out.append({"id": e.id, "title": title or "未命名事件", "auto_title": e.auto_title, "description": e.description,
+            out.append({"id": e.id, "title": title or T("event.none"), "auto_title": e.auto_title, "description": e.description,
                         "start_at": start, "end_at": end, "place_id": place.id if place else None,
                         "place": place_label(place, gps) if place else None, "project_id": e.project_id,
                         "photo_count": len(mine), "auto": e.created_by == AUTO, "cover": self.lib.cover(cover) if cover else None})
@@ -150,7 +158,7 @@ class Views:
 
     def event_for_site(self, db: Session, user: Any, e: GalleryEvent) -> GalleryEvent:
         """交给站点找材料的事件：另做一份，时间、地点、标题、封面和张数换成这个人看得到的。不在会话里，改了也不会存。"""
-        shown = self.event(db, user, e)
+        shown = self.found(db, user, [e])[0]
         bare = any(t is not None and t.tzinfo is None for t in (e.start_at, e.end_at))  # 有的数据库取出来不带时区，保持原样
         start, end = (t.replace(tzinfo=None) if t and bare else t for t in (shown["start_at"], shown["end_at"]))
         cover = e.cover_file_id if db.scalar(self.seen(db, user).where(GalleryPhoto.file_id == e.cover_file_id)) else None
@@ -162,7 +170,7 @@ class Views:
         counts = dict(db.execute(select(GalleryPhoto.place_id, func.count()).where(
             GalleryPhoto.place_id.in_([p.id for p in places] or [-1]), GalleryPhoto.file_id.in_(self.seen(db, user))).group_by(GalleryPhoto.place_id)).all())
         gps = self.lib.shows_gps(user)
-        return [{"id": p.id, "name": p.name, "label": place_label(p, gps), "lat": p.lat if gps else None, "lon": p.lon if gps else None,
+        return [{"id": p.id, "name": p.name, "label": i18n.local(place_label(p, gps)), "lat": p.lat if gps else None, "lon": p.lon if gps else None,
                  "radius_m": p.radius_m, "note": p.note, "photo_count": counts.get(p.id, 0)} for p in places]
 
     def place(self, db: Session, user: Any, p: GalleryPlace) -> dict[str, Any]:

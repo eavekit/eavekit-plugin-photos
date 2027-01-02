@@ -2,8 +2,23 @@
 
 from typing import Any
 
+from .text import T
+
 MAX_LABELS = 200  # 标签表最多多少个
 MAX_TAGS = 8  # 一张照片最多留几个
+
+
+# 内置的一组场景标签，和 local/scene.py 的一样。存的是中文，显示时换语言；站点自己写的原样显示
+BUILT_IN = {str(x): x for x in (
+    T("scene.group"), T("scene.award"), T("scene.contest"), T("scene.defense"), T("scene.meeting"),
+    T("scene.lecture"), T("scene.lab"), T("scene.experiment"), T("scene.sampling"), T("scene.river"),
+    T("scene.lake"), T("scene.water"), T("scene.boat"), T("scene.drone"), T("scene.circuit"),
+    T("scene.screen"), T("scene.poster"), T("scene.certificate"), T("scene.document"), T("scene.booth"),
+    T("scene.outdoor"), T("scene.indoor"), T("scene.night"))}
+
+
+def named(label: str) -> str:
+    return BUILT_IN.get(label, label)
 
 
 def parse_labels(raw: str) -> list[str]:

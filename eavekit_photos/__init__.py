@@ -20,6 +20,7 @@ from .library import Library
 from .models import Base, GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
 from .routes import build_routers
 from .sign import Signer
+from .text import T
 from .views import Views
 
 __all__ = ["Album", "GalleryEvent", "GalleryFace", "GalleryPerson", "GalleryPhoto", "GalleryPlace", "Library", "PhotosPlugin"]
@@ -45,18 +46,18 @@ class PhotosPlugin(Plugin):
     metadata = Base.metadata
     migrations = (Migration("face_count", faces.recount),)  # 0.3.2 以前删掉人物，照片上的张数没跟着减
     permissions = (
-        Permission("gallery:view", "查看图集", "图集"),
-        Permission("gallery:edit", "整理图集", "图集"),
-        Permission("gallery:people", "查看人物", "图集"),
+        Permission("gallery:view", T("perm.view"), T("gallery")),
+        Permission("gallery:edit", T("perm.edit"), T("gallery")),
+        Permission("gallery:people", T("perm.people"), T("gallery")),
     )
     settings = (
-        Setting("gallery_faces", "人脸识别", True),
-        Setting("gallery_scene", "场景标签", True),
-        Setting("face_threshold", "同一人相似度阈值", 0.45, "值越高，区分越严格，误合并越少", least=0.1, most=0.95),
-        Setting("face_min_size", "最小人脸", 40, "小于此尺寸的人脸不会创建新人物，但可归入已有人物", unit="像素", least=0),
-        Setting("event_gap_hours", "事件间隔", 4, "拍摄时间间隔不超过此值的照片归为同一事件", unit="小时", least=0),
-        Setting("place_radius_m", "地点半径", 500, "相距不超过此值的照片归为同一地点", unit="米", least=1),
-        Setting("scene_labels", "场景标签表", "", "多个用逗号分隔；留空则使用内置标签"),
+        Setting("gallery_faces", T("set.faces"), True),
+        Setting("gallery_scene", T("set.scene"), True),
+        Setting("face_threshold", T("set.same"), 0.45, T("set.same.help"), least=0.1, most=0.95),
+        Setting("face_min_size", T("set.small"), 40, T("set.small.help"), unit=T("unit.px"), least=0),
+        Setting("event_gap_hours", T("set.gap"), 4, T("set.gap.help"), unit=T("unit.hour"), least=0),
+        Setting("place_radius_m", T("set.radius"), 500, T("set.radius.help"), unit=T("unit.m"), least=1),
+        Setting("scene_labels", T("set.labels"), "", T("set.labels.help")),
     )
 
     def __init__(self, library: Library | None = None, *, faces_dir: Callable[[], Path] | None = None, signer: Signer | None = None) -> None:
@@ -69,7 +70,7 @@ class PhotosPlugin(Plugin):
         self.album = Album(library, lambda key: self.kit.host.setting(key),
                            faces_dir or (lambda: self.kit.host.data_dir(self.name)))
         self.views = Views(library, self.album, self.signer, lambda *a: self.kit.host.can(*a))
-        self.tasks = (Task("照片归入事件", self.tick, minutes=2),)
+        self.tasks = (Task("照片归入事件", self.tick, minutes=2, title=T("task.events")),)
         self.on = {"file.derived": self.album.added, "file.replaced": self.album.replaced,
                    "file.purged": lambda db, item: self.album.forget(db, item.id)}
 
@@ -113,7 +114,7 @@ class PhotosPlugin(Plugin):
             self.library.save_text(db, item, text, {"engine": str(res.get("engine", ""))[:60], "chars": len(text),
                                                     "seconds": res.get("seconds")})
         else:
-            raise ValueError(f"无法识别的种类 {kind}")
+            raise ValueError(f"无法识别的种类 {kind}")  # i18n: 写程序的人看
         return True
 
     def todo(self, db: Session, kind: str, limit: int = 20) -> Sequence[Any]:

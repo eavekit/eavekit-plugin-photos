@@ -9,7 +9,7 @@ from . import events, mine, overview, people, photos, places, related
 
 
 def build_routers(plugin) -> list[APIRouter]:
-    api = APIRouter(prefix="/gallery", tags=["图集"])
+    api = APIRouter(prefix="/gallery", tags=["图集"])  # i18n: 接口文档里用
     for part in (overview, photos, people, events, places, related):
         part.add(api, plugin)
     if plugin.library.accounts:
