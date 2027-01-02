@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from eavekit import sql
+from eavekit import i18n, sql
 from eavekit.words import match
 from fastapi import HTTPException
 from sqlalchemy import case, delete, func, select
@@ -19,9 +19,10 @@ from sqlalchemy.orm import Session
 from . import faces, scenes
 from .library import Library
 from .models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
+from .text import T, every, join
 
 CN = timezone(timedelta(hours=8))
-AUTO = "自动"  # 自动建的事件的 created_by
+AUTO = "自动"  # i18n: 存下来的值，自动建的事件的 created_by
 KINDS = {"faces": ("gallery_faces", 1), "scene": ("gallery_scene", 0)}  # 种类 → 开关、优先级
 
 
@@ -56,8 +57,12 @@ def place_label(p: GalleryPlace | None, gps: bool = True) -> str:
     if p.name:
         return p.name
     if gps and p.lat is not None and p.lon is not None:
-        return f"未命名地点（{p.lat:.3f}, {p.lon:.3f}）"
-    return "未命名地点"
+        return T("place.at", lat=f"{p.lat:.3f}", lon=f"{p.lon:.3f}")
+    return T("place.none")
+
+
+def day(t: datetime) -> str:
+    return T("date.day", y=t.year, m=T("month", m=t.month), d=t.day)
 
 
 def date_span(start: datetime | None, end: datetime | None) -> str:
@@ -65,14 +70,13 @@ def date_span(start: datetime | None, end: datetime | None) -> str:
         return ""
     a = aware(start).astimezone(CN)
     b = aware(end or start).astimezone(CN)
-    s = f"{a.year}年{a.month}月{a.day}日"
     if b.date() == a.date():
-        return s
+        return day(a)
     if b.year != a.year:
-        return f"{s}–{b.year}年{b.month}月{b.day}日"
+        return T("date.years", a=day(a), b=day(b))
     if b.month != a.month:
-        return f"{s}–{b.month}月{b.day}日"
-    return f"{s}–{b.day}日"
+        return T("date.months", y=a.year, m=T("month", m=a.month), d=a.day, m2=T("month", m=b.month), d2=b.day)
+    return T("date.days", y=a.year, m=T("month", m=a.month), d=a.day, d2=b.day)
 
 
 def span(times: Iterable[datetime | None]) -> tuple[datetime | None, datetime | None]:
@@ -89,10 +93,10 @@ def common_place(photos: Iterable[GalleryPhoto]) -> int | None:
 def auto_title(start: datetime | None, end: datetime | None, place: GalleryPlace | None, photos: Iterable[GalleryPhoto]) -> str:
     """日期、地点和最多的场景。"""
     parts = [date_span(start, end), place.name if place is not None else ""]
-    tags = Counter(t["label"] for p in photos for t in (p.scene or [])[:2] if t.get("label") not in ("室内", "户外"))
+    tags = Counter(t["label"] for p in photos for t in (p.scene or [])[:2] if t.get("label") not in ("室内", "户外"))  # i18n: 和存着的标签比
     if tags:
-        parts.append(tags.most_common(1)[0][0])
-    return " · ".join(x for x in parts if x) or "未命名事件"
+        parts.append(scenes.named(tags.most_common(1)[0][0]))
+    return join(parts, " · ") or T("event.none")
 
 
 def labels(db: Session, file_id: int) -> dict[str, Any]:
@@ -135,8 +139,13 @@ def find(db: Session, lib: Library, word: str, people: bool) -> list[int]:
     add(GalleryPhoto.event_id, match.match_ids(db, select(GalleryEvent.id, case((GalleryEvent.auto_title, ""), else_=GalleryEvent.title), GalleryEvent.description), word))
     if people and (ids := lib.find_people(db, word)):
         out.update(db.scalars(select(GalleryFace.file_id).where(GalleryFace.person_id.in_(ids))))
+    hit: dict[str, bool] = {}  # 内置标签的中英文名都找得到
+    for tags in db.scalars(select(GalleryPhoto.scene).where(GalleryPhoto.scene_at.is_not(None))):
+        for t in tags or []:
+            if (label := t.get("label", "")) not in hit:
+                hit[label] = any(word.lower() in x.lower() for x in every(scenes.named(label)))
     out.update(fid for fid, tags in db.execute(select(GalleryPhoto.file_id, GalleryPhoto.scene).where(GalleryPhoto.scene_at.is_not(None)))
-               if any(word in t.get("label", "") for t in tags or []))
+               if any(hit.get(t.get("label", "")) for t in tags or []))
     return sorted(out)
 
 
@@ -259,7 +268,7 @@ class Album:
         if src is not None and src.user_id is not None:  # 账号会跟着过去，和本人选不参与排队来
             self.hold_account(db, src.user_id)
             if db.get(GalleryPerson, src_id, populate_existing=True) is None:
-                raise HTTPException(404, "人物不存在")  # 等的时候本人选了不参与，已经删掉
+                raise HTTPException(404, i18n.local(T("none", what=T("what.person"))))  # 等的时候本人选了不参与，已经删掉
         dst, files = faces.merge(db, src_id, dst_id)
         self.refresh_labels(db, files)
         return dst

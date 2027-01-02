@@ -32,7 +32,7 @@ class Recognizer:
     def missing(self, kind: str) -> str:
         """这种能不能做。能做返回空的，不能做返回原因。"""
         why = TASKS[kind].available()
-        return f"{why.split('：pip')[0]}，先 pip install 'eavekit-photos[local]'" if why else ""
+        return f"{why.split('：pip')[0]}，先 pip install 'eavekit-photos[local]'" if why else ""  # i18n: 识别程序单独用，不带翻译
 
     def run(self, kind: str, path: str | Path, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """识别一个文件，结果直接交给 plugin.save。一次只做一个，会占满 CPU 或显卡。"""

@@ -2,12 +2,15 @@
 
 from typing import Any
 
+from eavekit import i18n
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import scenes
 from ..models import GalleryEvent, GalleryFace, GalleryPerson, GalleryPhoto, GalleryPlace
+from ..text import T
 
 
 class PhotosPlaceIn(BaseModel):
@@ -22,7 +25,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     @api.get("/photos")
     def photos(user: Any = host.user("gallery:view"), db: Session = host.db(), event_id: int | None = None,
                place_id: int | None = None, person_id: int | None = None, q: str = "", no_event: bool = False,
-               folder: str | None = Query(None, description="只看某个文件夹里的：文件夹 id；root = 根目录"),
+               folder: str | None = Query(None, description="只看某个文件夹里的：文件夹 id；root = 根目录"),  # i18n: 接口文档里用
                recursive: bool = False,
                page: int = Query(1, ge=1), page_size: int = Query(60, ge=1, le=200)):
         """照片墙：按拍摄时间倒序，没有拍摄时间的按编号排在后面。recursive 时含子文件夹。"""
@@ -37,7 +40,7 @@ def add(api: APIRouter, plugin: Any) -> None:
             stmt = stmt.where(GalleryPhoto.place_id == place_id)
         if person_id is not None:
             if not host.can(user, "gallery:people"):
-                raise HTTPException(403, "没有查看人物的权限")
+                raise HTTPException(403, i18n.local(T("people.deny")))
             stmt = stmt.where(m.id.in_(select(GalleryFace.file_id).where(GalleryFace.person_id == person_id)))
         if q.strip():
             stmt = lib.search(db, user, stmt, q, host.can(user, "gallery:people"))
@@ -51,10 +54,10 @@ def add(api: APIRouter, plugin: Any) -> None:
         """一张照片的图集信息：事件、地点、场景标签，有人物权限时还有每张脸是谁。"""
         item = db.scalar(lib.visible(db, user, select(m).where(m.id == file_id)))
         if item is None:
-            raise HTTPException(404, "照片不存在")
+            raise HTTPException(404, i18n.local(T("photo.none")))
         row = db.get(GalleryPhoto, file_id)
         out = views.photo(item, row, user)
-        out["scene"] = row.scene if row else []
+        out["scene"] = [{**t, "label": i18n.local(scenes.named(t.get("label", "")))} for t in row.scene or []] if row else []
         out["faces_done"] = bool(row and row.faces_at)
         out["scene_done"] = bool(row and row.scene_at)
         if row and row.event_id:
@@ -77,7 +80,7 @@ def add(api: APIRouter, plugin: Any) -> None:
         """手动指定照片的地点，没有 GPS 的照片也可以。place_id 为空 = 清掉。"""
         views.check_files(db, user, body.file_ids)
         if body.place_id is not None:
-            views.open(db, user, GalleryPlace, body.place_id, "地点")
+            views.open(db, user, GalleryPlace, body.place_id, T("what.place"))
         touched, left = {body.place_id}, set()
         for fid in body.file_ids:
             row = album.row(db, fid)

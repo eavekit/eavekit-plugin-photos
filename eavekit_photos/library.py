@@ -8,12 +8,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
+from eavekit import i18n
 from eavekit.words import match
 from fastapi import HTTPException
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from .models import GalleryPerson
+from .text import T
 
 if TYPE_CHECKING:
     from .models import GalleryEvent
@@ -47,7 +49,7 @@ class Library:
 
     def in_folder(self, db: Session, user: Any, stmt: Select, folder: str, recursive: bool) -> Select:
         """只留某个文件夹里的，folder 是编号，root 表示最外层。"""
-        raise HTTPException(400, "文件夹不存在")
+        raise HTTPException(400, i18n.local(T("folder.none")))
 
     def search(self, db: Session, user: Any, stmt: Select, q: str, people: bool) -> Select:
         """按关键词找照片。默认在人物、地点、事件、场景里找，多个词要同时满足。people 为假时不能按人找。"""

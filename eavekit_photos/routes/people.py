@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from eavekit import public
+from eavekit import i18n, public
 from eavekit.words import match
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import faces as F
 from ..models import GalleryFace, GalleryPerson
+from ..text import T
 from ._common import MergeIn, account_name, get_or_404
 
 
@@ -63,7 +64,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     def person(person_id: int, user: Any = host.user("gallery:view", "gallery:people"), db: Session = host.db(),
                page: int = Query(1, ge=1), page_size: int = Query(120, ge=1, le=300), review: bool = False):
         """人物详情和他的脸。review=true 时按相似度从低到高排，先看最可能分错的。"""
-        p = views.open(db, user, GalleryPerson, person_id, "人物")
+        p = views.open(db, user, GalleryPerson, person_id, T("what.person"))
         stmt = lib.visible(db, user, select(GalleryFace).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         order = (GalleryFace.similarity.is_(None), GalleryFace.similarity.asc(),) if review else (m.taken_at.is_(None), m.taken_at.desc(), GalleryFace.id.desc())
@@ -75,7 +76,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     def similar(person_id: int, user: Any = host.user("gallery:view", "gallery:people"), db: Session = host.db(),
                 limit: int = Query(8, ge=1, le=30)):
         """和这个人最像的其他人物，用来建议合并：被分成两组的同一个人通常排在最前面。"""
-        p = views.open(db, user, GalleryPerson, person_id, "人物")
+        p = views.open(db, user, GalleryPerson, person_id, T("what.person"))
         me = F.to_vec(p.vec_sum)
         if len(me) != F.DIM:
             return {"items": []}
@@ -93,13 +94,13 @@ def add(api: APIRouter, plugin: Any) -> None:
     @api.patch("/people/{person_id}")
     def update_person(person_id: int, body: PersonIn, user: Any = host.user("gallery:people", "gallery:edit"),
                       db: Session = host.db()):
-        p = views.open(db, user, GalleryPerson, person_id, "人物")
+        p = views.open(db, user, GalleryPerson, person_id, T("what.person"))
         data = body.model_dump(exclude_unset=True)
         if "name" in data:
             name = (data["name"] or "").strip()
             seen, empty = views.named(db, user, name, person_id) if name else (None, None)
             if seen is not None:
-                raise HTTPException(409, f"人物“{name}”已存在。如为同一人，请使用“合并到…”")
+                raise HTTPException(409, i18n.local(T("person.taken", name=name)))
             if empty is not None:
                 # 那个人一张照片都不剩了，只占着名字。只让出名字：同名的不一定是同一个人，备注和账号不能跟着过来
                 db.delete(empty)
@@ -113,13 +114,13 @@ def add(api: APIRouter, plugin: Any) -> None:
             uid = data["user_id"]
             if uid is not None:
                 if not lib.accounts or uid not in host.people(db, [uid]):
-                    raise HTTPException(400, "账号不存在")
+                    raise HTTPException(400, i18n.local(T("account.none")))
             if not album.link(db, p, uid):
-                raise HTTPException(409, "这位成员选择了不参与人脸识别，不能把人物关联到他的账号")
+                raise HTTPException(409, i18n.local(T("account.out")))
         if data.get("cover_face_id"):
             f = db.get(GalleryFace, data["cover_face_id"])
             if f is None or f.person_id != person_id:
-                raise HTTPException(400, "封面必须是此人物的人脸")
+                raise HTTPException(400, i18n.local(T("cover.bad")))
             views.check_files(db, user, [f.file_id])  # 不能拿自己看不到的照片里的脸当封面
             p.cover_face_id = f.id
         db.flush()
@@ -132,9 +133,9 @@ def add(api: APIRouter, plugin: Any) -> None:
     def merge_person(person_id: int, body: MergeIn, user: Any = host.user("gallery:people", "gallery:edit"),
                      db: Session = host.db()):
         if person_id == body.into:
-            raise HTTPException(400, "不能合并到自己")
-        views.open(db, user, GalleryPerson, person_id, "人物")
-        views.open(db, user, GalleryPerson, body.into, "目标人物")
+            raise HTTPException(400, i18n.local(T("self")))
+        views.open(db, user, GalleryPerson, person_id, T("what.person"))
+        views.open(db, user, GalleryPerson, body.into, T("what.person.to"))
         dst = album.merge_people(db, person_id, body.into)
         host.audit(db, user, "gallery.merge_person", dst.name or f"#{dst.id}", f"#{person_id} → #{body.into}")
         db.commit()
@@ -144,22 +145,22 @@ def add(api: APIRouter, plugin: Any) -> None:
         @api.delete("/people/{person_id}")
         def delete_person(person_id: int, request: Request, user: Any = host.user("gallery:view", "gallery:people", "gallery:edit"), db: Session = host.db()):
             """删掉人物和他的人脸特征、小图，找不回来。照片不动。里面有自己看不到的照片就不许删。"""
-            p = views.open(db, user, GalleryPerson, person_id, "人物")
+            p = views.open(db, user, GalleryPerson, person_id, T("what.person"))
             here = select(GalleryFace.id).join(m, m.id == GalleryFace.file_id).where(GalleryFace.person_id == person_id)
             if db.scalar(lib.alive(here.where(GalleryFace.file_id.not_in(views.seen(db, user)))).limit(1)) is not None:
-                raise HTTPException(403, "此人物包含你无权查看的照片，不能删除")
-            host.step_up(db, request, user, "删除人物和人脸特征")
+                raise HTTPException(403, i18n.local(T("person.hidden")))
+            host.step_up(db, request, user, T("step.person"))
             name, faces = p.name or f"#{p.id}", db.scalar(select(func.count()).select_from(GalleryFace).where(GalleryFace.person_id == person_id)) or 0
             photos = album.drop_person(db, p)
-            host.audit(db, user, "gallery.person_delete", name, f"删除 {faces} 张脸的特征，涉及 {photos} 张照片", request)
+            host.audit(db, user, "gallery.person_delete", name, T("log.person", faces=faces, photos=photos), request)
             db.commit()
             return {"faces": faces, "photos": photos}
 
     @api.post("/faces/{face_id}")
     def set_face(face_id: int, body: FaceIn, user: Any = host.user("gallery:people", "gallery:edit"), db: Session = host.db()):
-        f = get_or_404(db, GalleryFace, face_id, "人脸")
+        f = get_or_404(db, GalleryFace, face_id, T("what.face"))
         if db.scalar(lib.visible(db, user, select(m.id).where(m.id == f.file_id))) is None:
-            raise HTTPException(404, "人脸不存在")  # 看不到照片就不能拿到脸
+            raise HTTPException(404, i18n.local(T("none", what=T("what.face"))))  # 看不到照片就不能拿到脸
         pid = body.person_id
         if body.new_name and body.new_name.strip():
             name = body.new_name.strip()
@@ -171,7 +172,7 @@ def add(api: APIRouter, plugin: Any) -> None:
                 db.flush()
             pid = p.id
         elif pid is not None:
-            views.open(db, user, GalleryPerson, pid, "人物")
+            views.open(db, user, GalleryPerson, pid, T("what.person"))
         album.set_face(db, f, pid)
         db.commit()
         return views.face(f)
@@ -179,11 +180,11 @@ def add(api: APIRouter, plugin: Any) -> None:
     @api.get("/faces/{face_id}/thumb", dependencies=[public("图片地址带不了登录信息，靠地址里短期有效的签名")])
     def face_thumb(face_id: int, db: Session = host.db(), k: str = ""):
         if not plugin.signer.check(face_id, k):
-            raise HTTPException(403, "链接已过期，请刷新页面")
+            raise HTTPException(403, i18n.local(T("link.old")))
         f = db.get(GalleryFace, face_id)
         if f is None or not f.thumb:
-            raise HTTPException(404, "没有头像")
+            raise HTTPException(404, i18n.local(T("thumb.none")))
         p = album.root() / f.thumb
         if not p.is_file():
-            raise HTTPException(404, "没有头像")
+            raise HTTPException(404, i18n.local(T("thumb.none")))
         return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})

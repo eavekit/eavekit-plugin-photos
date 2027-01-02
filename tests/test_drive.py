@@ -509,3 +509,36 @@ def test_old_face_numbers_are_put_right(mixed):
             step.run(db)
             db.commit()
         assert [db.scalar(select(GalleryPhoto.face_count).where(GalleryPhoto.file_id == i)) for i in mixed.ids] == [1, 1, 1]
+
+
+def test_in_english(lab):
+    """标签和标题存的是中文，英文的人看到英文，两种都搜得到；站点自己写的标签原样显示。"""
+    lab.site.languages = ("zh-CN", "en")
+    zh, en = lab.client(BOSS), lab.client(BOSS, **{"Accept-Language": "en"})
+    a, b = up(zh, "a.png"), up(zh, "b.png", "red")
+    rt.queue.run_pending()
+    with lab.site.session() as db:
+        for i, day, tag in ((a, 0, "湖泊"), (b, 40, "机房")):
+            item = db.get(FileItem, i)
+            item.taken_at, item.meta = NOON + timedelta(days=day), {**item.meta, "gps": [31.2, 120.1]}
+            lab.photos.album.added(db, item)
+            lab.photos.save(db, "scene", item, {"tags": [{"label": tag, "score": 0.7}]})
+        lab.photos.tick(db)
+    month = f"{NOON:%b}"
+    titles = [e["title"] for e in en.get("/gallery/events").json()["items"]]
+    assert titles[1].startswith(f"{month} ") and titles[1].endswith(f", {NOON.year} · Lake") and titles[0].endswith(" · 机房")
+    assert zh.get("/gallery/events").json()["items"][1]["title"].endswith("日 · 湖泊")
+    assert [len(en.get("/gallery/events", params={"q": q}).json()["items"]) for q in ("lake", "湖泊", "没有的")] == [1, 1, 0]
+    assert seen(en, q="lake") == seen(zh, q="湖泊") == seen(zh, q="LAKE") == {a}
+    assert en.get(f"/gallery/photos/{a}").json()["scene"][0]["label"] == "Lake" and zh.get(f"/gallery/photos/{a}").json()["scene"][0]["label"] == "湖泊"
+    assert en.get("/gallery/places").json()["items"][0]["label"] == "Unnamed place (31.200, 120.100)"
+    assert en.get("/gallery/events/999").json()["detail"] == "Couldn't find this event"
+    assert zh.get("/gallery/events/999").json()["detail"] == "事件不存在"
+
+
+def test_built_in_labels_have_names():
+    from eavekit_photos import scenes
+    from eavekit_photos.local.scene import DEFAULT_LABELS
+
+    assert list(scenes.BUILT_IN) == DEFAULT_LABELS
+    assert all(x.to("en").isascii() for x in scenes.BUILT_IN.values())

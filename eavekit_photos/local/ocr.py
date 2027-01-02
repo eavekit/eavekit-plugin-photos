@@ -13,7 +13,7 @@ def available() -> str | None:
     try:
         import rapidocr  # noqa: F401
     except ImportError:
-        return "没有安装 OCR 依赖：pip install 'eavekit-photos[local]'"
+        return "没有安装 OCR 依赖：pip install 'eavekit-photos[local]'"  # i18n: 识别程序单独用，不带翻译
     return None
 
 
@@ -67,7 +67,7 @@ def run(path: Path, file: dict[str, Any], cfg) -> dict[str, Any]:
             im.save(buf, "PNG")
         pages.append("\n".join(_lines(engine, buf.getvalue())))
     else:
-        raise ValueError(f"不支持对 .{ext} 做 OCR")
+        raise ValueError(f"不支持对 .{ext} 做 OCR")  # i18n: 识别程序单独用，不带翻译
     text = "\n\n".join(pages).strip()
     try:
         from importlib.metadata import version

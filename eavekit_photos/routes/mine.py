@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from eavekit import i18n
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..faces import person_files
 from ..models import GalleryPerson
+from ..text import T
 
 
 class OptIn(BaseModel):
@@ -28,7 +30,7 @@ def add(api: APIRouter, plugin: Any) -> None:
     def unbind_me(person_id: int, request: Request, user: Any = host.user(), db: Session = host.db()):
         p = db.get(GalleryPerson, person_id)
         if p is None or p.user_id != user.id:
-            raise HTTPException(404, "这个人物没有关联到你")
+            raise HTTPException(404, i18n.local(T("me.not")))
         p.user_id = None
         db.flush()
         album.refresh_labels(db, person_files(db, person_id))
@@ -46,10 +48,9 @@ def add(api: APIRouter, plugin: Any) -> None:
 
         照片不动。新照片里同一个人还会被分到一个没名字的组，但没人能把它对应到这个账号。"""
         n = album.opt_out(db, user.id, body.on)
-        host.audit(db, user, "gallery.opt_out", "不参与人脸识别" if body.on else "恢复参与人脸识别", f"删除人物 {n} 个", request)
+        host.audit(db, user, "gallery.opt_out", T("log.out") if body.on else T("log.in"), T("log.people", n=n), request)
         db.commit()
         note = ""
         if body.on:
-            note = f"已删除与你关联的 {n} 个人物。" if n else "没有与你关联的人物，未删除任何内容。"
-            note += "如果照片中仍有未关联到你的人脸，请联系照片管理员处理。"
+            note = i18n.local(T("note.gone", n=n) if n else T("note.none"))
         return {"opt_out": body.on, "removed": n, "note": note}
